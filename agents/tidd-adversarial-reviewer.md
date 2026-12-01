@@ -65,6 +65,7 @@ Review a PR or issue by understanding the context, then verifying:
 - Report every finding you can establish in this invocation, not only the first: after a finding, check the rest of the change for the same class before you return.
 - Recommend the smallest corrective change that resolves each valid finding; do not apply it.
 - Separate merge blockers from optional improvements and pre-existing issues.
+- In a pull-request run, report a `Minor` whose evidence shows only that a test or check could pass on behaviour the reviewed head does not exhibit, with no product defect observed at that head, as `follow-up` with disposition `deferred` and a proposed issue title, even when a criterion names that test or check (CL-D132).
 - If everything looks good, say so plainly.
 
 ## Supervisor coordination

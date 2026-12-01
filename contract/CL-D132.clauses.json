@@ -1,0 +1,67 @@
+{
+  "clauses": [
+    {
+      "id": "CL-D132-record",
+      "marker": "CL-D132",
+      "title": "CL-D132 records how a test-power Minor is reported",
+      "files": [
+        "contract/CL-D132.md"
+      ],
+      "requires": [
+        "*Owner choice:* Option A.",
+        "is reported as `follow-up` with disposition `deferred` and a proposed issue title, even when a criterion names that test or check",
+        "A `Blocker`, a `Major`, and a `Minor` that reports a product defect keep their class and still stop the run.",
+        "this widens CL-D1's freeze on `agents/` (CL-D35) for that one line in each of the three definitions"
+      ]
+    },
+    {
+      "id": "CL-D132-references",
+      "marker": "CL-D132",
+      "title": "The shared references and the README state the test-power follow-up",
+      "files": [
+        "skills/closed-loop-shared/references/records.md",
+        "skills/closed-loop-shared/references/gate-contract.md",
+        "README.md"
+      ],
+      "requires": [
+        "(CL-D132)"
+      ]
+    },
+    {
+      "id": "CL-D132-forward",
+      "marker": "CL-D132",
+      "title": "CL-D34 points forward to this record",
+      "files": [
+        "contract/CL-D34.md"
+      ],
+      "requires": [
+        "CL-D132 later has a pull-request run report a `Minor` that shows only a gap in a test's or check's power as `follow-up` (#345)."
+      ]
+    },
+    {
+      "id": "CL-D132-freeze",
+      "marker": "CL-D132",
+      "title": "CL-D1 notes the one-line agents/ widening",
+      "files": [
+        "contract/CL-D1.md"
+      ],
+      "requires": [
+        "CL-D132 later added one working-rule line to the three pull-request reviewer bodies under its own widening."
+      ]
+    },
+    {
+      "id": "CL-D132-tests",
+      "marker": "CL-D132",
+      "title": "The suite asserts the record, the rule text, the advance and the stop",
+      "files": [
+        "test/issue-345-test-power-minor.test.js"
+      ],
+      "requires": [
+        "Issue #345 AC1",
+        "Issue #345 AC2",
+        "Issue #345 AC3",
+        "Issue #345 AC4"
+      ]
+    }
+  ]
+}
