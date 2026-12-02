@@ -2,8 +2,8 @@
 
 // Issue #345: in a pull-request run a Minor that shows only a gap in a test's or check's power, with no product
 // defect observed at the reviewed head, is reported as `follow-up` with disposition `deferred` and a proposed issue
-// title, so the run records it and moves on; a Blocker, a Major, and a Minor that reports a defect still stop it
-// (CL-D132). Evidence: tetsuh/sitometron#148, whose rounds 16 to 20 stopped only on such Minors.
+// title, so the run records it and moves on; a Blocker, a Major, and a Minor that reports a defect keep their class
+// (CL-D132). Evidence: tetsuh/sitometron#148, whose rounds 16 to 20 stopped only on Minors, most of them such gaps.
 const { test, assert, fs, drive, setup, state, nextRequest, fakeGate } = require('./issue-196-review-driver.fixtures.js');
 const { readText, sectionOf } = require('./helpers');
 
@@ -23,7 +23,10 @@ test('Issue #345 AC1 CL-D132 records option A, its evidence and the owner choice
   assert.ok(record.includes('*Owner choice:* Option A.'), 'the owner choice');
   assert.ok(record.includes(OWNER), 'the owner choice is cited by its comment');
   assert.ok(record.includes('tetsuh/sitometron#148') && record.includes('rounds 16 to 20'), 'the evidence');
-  assert.ok(record.includes('A `Blocker`, a `Major`, and a `Minor` that reports a product defect keep their class and still stop the run.'), 'what still stops');
+  assert.ok(record.includes('A `Blocker`, a `Major`, and a `Minor` that reports a product defect keep the class they had, so each is handled as it was before, a `criterion-anchored` `Major` about a test\'s power included.'), 'what still stops');
+  // Round 1 of PR #347: the evidence is not claimed to be test gaps only, and the published round does not carry the title.
+  assert.ok(record.includes('beside one gap in the published schema (`ADV-148-OPENAPI-UUID-END`)'), 'the evidence names the schema gap');
+  assert.ok(record.includes('its proposed issue title stays in the gate result, which the published round does not repeat'), 'where the title is');
   assert.ok(readText('CONTRACT.md').includes('- [contract/CL-D132.md](contract/CL-D132.md) — '), 'the record is indexed');
   assert.ok(readText('contract/CL-D34.md').includes('CL-D132 later has a pull-request run report a `Minor` that shows only a gap in a test\'s or check\'s power as `follow-up` (#345).'), 'CL-D34 points forward');
 });
