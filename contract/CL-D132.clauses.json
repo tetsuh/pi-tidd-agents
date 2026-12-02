@@ -10,7 +10,7 @@
       "requires": [
         "*Owner choice:* Option A.",
         "is reported as `follow-up` with disposition `deferred` and a proposed issue title, even when a criterion names that test or check",
-        "A `Blocker`, a `Major`, and a `Minor` that reports a product defect keep their class and still stop the run.",
+        "A `Blocker`, a `Major`, and a `Minor` that reports a product defect keep the class they had, so each is handled as it was before, a `criterion-anchored` `Major` about a test's power included.",
         "this widens CL-D1's freeze on `agents/` (CL-D35) for that one line in each of the three definitions"
       ]
     },
