@@ -46,7 +46,7 @@
         "contract/CL-D1.md"
       ],
       "requires": [
-        "CL-D132 later added one working-rule line to the three pull-request reviewer bodies under its own widening."
+        "CL-D132 later added one working-rule line to the convergence, adversarial and safety reviewer bodies under its own widening."
       ]
     },
     {
