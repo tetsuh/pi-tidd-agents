@@ -37,6 +37,11 @@ test('Issue #345 AC1 CL-D132 records option A, its evidence and the owner choice
   // where exact autofix routes a finding.
   assert.ok(record.includes('In review-only a run stops on an open Minor that a gate anchors to a criterion, and CL-D85 records only'), 'the review-only stop');
   assert.ok(!record.includes('exact autofix sends it to the writer'), 'no claim about the autofix writer');
+  // Round 3 of PR #347 (ADV-347-HISTORICAL-FIX-SEQUENCE): the evidence does not tie every finding to the correction
+  // before it, and the rationale claims only what the finding's own evidence says.
+  assert.ok(record.includes('Successive fresh runs kept finding test gaps, including in test code added by earlier corrections.'), 'the fix sequence as observed');
+  assert.ok(!record.includes('each correction of a test gap added test code that the next fresh run found a new gap in'), 'no universal fix-sequence claim');
+  assert.ok(record.includes('so stopping on it costs a round for a finding that, by its own evidence, shows no defect in the head.'), 'the rationale claims only the definition');
   assert.ok(readText('CONTRACT.md').includes('- [contract/CL-D132.md](contract/CL-D132.md) — '), 'the record is indexed');
   assert.ok(readText('contract/CL-D34.md').includes('CL-D132 later has a pull-request run report a `Minor` that shows only a gap in a test\'s or check\'s power as `follow-up` (#345).'), 'CL-D34 points forward');
 });
