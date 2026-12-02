@@ -4,6 +4,12 @@
 // defect observed at the reviewed head, is reported as `follow-up` with disposition `deferred` and a proposed issue
 // title, so the run records it and moves on; a Blocker, a Major, and a Minor that reports a defect keep their class
 // (CL-D132). Evidence: tetsuh/sitometron#148, whose rounds 16 to 20 stopped only on Minors, most of them such gaps.
+//
+// TDD provenance (AC-TDD): AC1 and AC2 are pre-implementation compile/contract RED; they inspect the record, the
+// references and the role files, and failed at 87bfcb4 before the fix at 250d854. The assertions AC1 gained in rounds 1
+// and 2 of PR #347 are review-driven regression, also compile/contract and failing before their fixes. AC3 and AC4
+// execute the review-only driver and passed before the fix, because the drivers already recorded a Minor follow-up:
+// they are retrospective reproduction of that behaviour, and no behavioural RED is claimed for them.
 const { test, assert, fs, drive, setup, state, nextRequest, fakeGate } = require('./issue-196-review-driver.fixtures.js');
 const { readText, sectionOf } = require('./helpers');
 
@@ -27,6 +33,10 @@ test('Issue #345 AC1 CL-D132 records option A, its evidence and the owner choice
   // Round 1 of PR #347: the evidence is not claimed to be test gaps only, and the published round does not carry the title.
   assert.ok(record.includes('beside one gap in the published schema (`ADV-148-OPENAPI-UUID-END`)'), 'the evidence names the schema gap');
   assert.ok(record.includes('its proposed issue title stays in the gate result, which the published round does not repeat'), 'where the title is');
+  // Round 2 of PR #347 (ADV-347-AUTOFIX-WRITER-BOUNDARY): the Question names the review-only stop and says nothing of
+  // where exact autofix routes a finding.
+  assert.ok(record.includes('In review-only a run stops on an open Minor that a gate anchors to a criterion, and CL-D85 records only'), 'the review-only stop');
+  assert.ok(!record.includes('exact autofix sends it to the writer'), 'no claim about the autofix writer');
   assert.ok(readText('CONTRACT.md').includes('- [contract/CL-D132.md](contract/CL-D132.md) — '), 'the record is indexed');
   assert.ok(readText('contract/CL-D34.md').includes('CL-D132 later has a pull-request run report a `Minor` that shows only a gap in a test\'s or check\'s power as `follow-up` (#345).'), 'CL-D34 points forward');
 });
