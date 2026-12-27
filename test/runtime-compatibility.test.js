@@ -40,12 +40,74 @@ test('compatibility preflight refuses malformed or unrelated runtime manifests',
   const input = fixture(t);
   for (const [key, name] of [['piRoot', '@earendil-works/pi-coding-agent'], ['subagentsRoot', 'pi-subagents']]) {
     const file = path.join(input[key], 'package.json'), original = fs.readFileSync(file);
-    for (const source of ['not json', 'null', '[]', JSON.stringify({ name: 'another-package', version: '1.6.1' }), JSON.stringify({ name }), JSON.stringify({ name, version: 90 }), JSON.stringify({ name, version: '' })]) {
+    for (const source of ['not json', 'null', '[]', JSON.stringify({ name: 'another-package', version: '1.6.1' }), JSON.stringify({ name }), JSON.stringify({ name, version: 90 }), JSON.stringify({ name, version: '' }), ...['not-semver', '1.6', 'v1.6.1', '01.6.1', '1.6.1-', '1.6.1-01', '1.6.1\n', ' 1.6.1'].map((version) => JSON.stringify({ name, version }))]) {
       fs.writeFileSync(file, source);
       assert.throws(() => inspectRuntime(input), /cannot read|invalid runtime manifest/);
     }
     fs.writeFileSync(file, original);
   }
+});
+
+test('compatibility preflight accepts prerelease and build versions', (t) => {
+  const input = fixture(t), file = path.join(input.piRoot, 'package.json');
+  for (const version of ['1.6.1-rc.1', '1.6.1+build.01', '1.6.1-0a.b+c']) {
+    fs.writeFileSync(file, JSON.stringify({ name: '@earendil-works/pi-coding-agent', version }));
+    assert.equal(inspectRuntime({ ...input, expectedPi: version }).pi, version);
+  }
+});
+
+test('the compatibility command hands the Pi it verified to the tests and returns their result', (t) => {
+  // A copy of the command beside stub tests, with both runtimes under a temporary npm prefix and home.
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tidd-compat-command-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const install = (dir, name, version) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, version })); };
+  const env = { ...process.env, HOME: root, USERPROFILE: root, npm_config_prefix: root, NPM_CONFIG_PREFIX: root };
+  for (const key of ['NODE_TEST_CONTEXT', 'TIDD_EXPECT_PI_VERSION', 'TIDD_EXPECT_SUBAGENTS_VERSION']) delete env[key];
+  const pi = path.join(root, ...(process.platform === 'win32' ? [] : ['lib']), 'node_modules', '@earendil-works', 'pi-coding-agent');
+  install(pi, '@earendil-works/pi-coding-agent', '1.6.1');
+  install(path.join(root, '.pi', 'agent', 'npm', 'node_modules', 'pi-subagents'), 'pi-subagents', '0.90.0');
+  const repo = path.join(root, 'repo'), seen = path.join(root, 'seen');
+  fs.mkdirSync(path.join(repo, 'scripts'), { recursive: true });
+  fs.mkdirSync(path.join(repo, 'test'));
+  fs.copyFileSync(repoPath('scripts/compatibility.js'), path.join(repo, 'scripts', 'compatibility.js'));
+  const files = require('../scripts/compatibility').TEST_FILES;
+  const run = () => spawnSync(process.execPath, [path.join(repo, 'scripts', 'compatibility.js')], { encoding: 'utf8', env, timeout: 60000 });
+  for (const file of files) fs.writeFileSync(path.join(repo, file), '');
+  fs.writeFileSync(path.join(repo, files[0]), `require('node:fs').writeFileSync(${JSON.stringify(seen)}, String(process.env.TIDD_COMPAT_PI_ROOT));`);
+  const passed = run();
+  assert.equal(passed.status, 0, passed.stderr + passed.stdout);
+  assert.equal(fs.readFileSync(seen, 'utf8'), pi, 'the tests receive the package root the preflight read');
+  fs.writeFileSync(path.join(repo, files[1]), 'process.exit(1);');
+  assert.equal(run().status, 1, 'a failing test process fails the command');
+});
+
+test('the receiver takes TypeBox from the verified Pi, not from another Pi on PATH', (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tidd-compat-typebox-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const receiver = path.join(root, 'receiver');
+  fs.mkdirSync(receiver);
+  fs.writeFileSync(path.join(receiver, 'package.json'), JSON.stringify({ name: 'pi-subagents', version: '0.90.0' }));
+  const pis = Object.fromEntries(['verified', 'other', 'bare'].map((name) => {
+    const at = path.join(root, name), typebox = path.join(at, 'node_modules', 'typebox');
+    fs.mkdirSync(name === 'bare' ? at : typebox, { recursive: true });
+    fs.writeFileSync(path.join(at, 'package.json'), JSON.stringify({ name: '@earendil-works/pi-coding-agent', version: '1.6.1' }));
+    if (name !== 'bare') { fs.writeFileSync(path.join(typebox, 'package.json'), JSON.stringify({ name: 'typebox', version: '0.0.0', main: 'index.js' })); fs.writeFileSync(path.join(typebox, 'index.js'), ''); }
+    return [name, at];
+  }));
+  // PATH finds the other Pi through its directory: `pi` there resolves inside that package.
+  fs.writeFileSync(path.join(pis.other, 'pi'), '');
+  const resolve = (extra, options) => {
+    const env = { ...process.env, PATH: pis.other, ...extra };
+    for (const key of ['PI_TIDD_NO_PI_TYPEBOX', 'TIDD_COMPAT_PI_ROOT']) if (!(key in extra)) delete env[key];
+    const child = spawnSync(process.execPath, ['-e', `process.stdout.write(JSON.stringify(require(${JSON.stringify(repoPath('test/helpers.js'))}).receiverTypebox(${JSON.stringify(receiver)}${options ? `, ${options}` : ''})))`], { encoding: 'utf8', env, timeout: 30000 });
+    assert.equal(child.status, 0, child.stderr);
+    return JSON.parse(child.stdout);
+  };
+  assert.equal(resolve({}).root, pis.other, 'ordinary npm test discovery is unchanged');
+  assert.equal(resolve({ TIDD_COMPAT_PI_ROOT: pis.verified }).root, pis.verified);
+  assert.equal(resolve({ TIDD_COMPAT_PI_ROOT: pis.bare }).from, null, 'a verified Pi without TypeBox is a failure, not a reason to use another Pi');
+  assert.equal(resolve({ TIDD_COMPAT_PI_ROOT: pis.verified }, '{ prefixes: [] }').root, pis.other, 'an explicit fixture override still wins');
+  assert.equal(resolve({ TIDD_COMPAT_PI_ROOT: pis.verified, PI_TIDD_NO_PI_TYPEBOX: '1' }).from, null, 'the off switch still wins');
 });
 
 test('the compatibility command fails before running tests when runtimes are absent', (t) => {
@@ -93,7 +155,14 @@ test('CI installs pinned runtimes before the mandatory compatibility command', (
 test('the README separates installed-runtime compatibility from live model execution', () => {
   const section = sectionOf(readText('README.md'), '### Runtime compatibility checks');
   assert.ok(section, 'the compatibility section exists');
-  for (const text of ['0.70.0', '0.78.0', '0.90.0', '1.6.1', 'npm run test:compat', 'TIDD_EXPECT_PI_VERSION', 'TIDD_EXPECT_SUBAGENTS_VERSION', 'not live-model end-to-end tests']) {
+  for (const text of ['0.70.0', '0.78.0', '0.90.0', '1.6.1', 'npm run test:compat', 'TIDD_EXPECT_PI_VERSION', 'TIDD_EXPECT_SUBAGENTS_VERSION', 'not live-model end-to-end tests', 'validated on Linux', '~/.pi/agent/npm/node_modules/pi-subagents', 'PI_CODING_AGENT_DIR']) {
     assert.ok(section.includes(text), `compatibility documentation names ${text}`);
   }
+});
+
+test('CL-D21 states which compatibility artifacts the package payload carries', () => {
+  const record = readText('contract/CL-D21.md');
+  assert.ok(record.includes('The script file `scripts/compatibility.js` is not shipped'));
+  assert.ok(record.includes('the `test:compat` entry stays in the packed `package.json` and works only from a repository checkout'));
+  assert.equal(JSON.parse(readText('package.json')).files.some((entry) => entry.startsWith('scripts')), false);
 });
