@@ -44,6 +44,12 @@ test('compatibility preflight refuses malformed or unrelated runtime manifests',
       fs.writeFileSync(file, source);
       assert.throws(() => inspectRuntime(input), /cannot read|invalid runtime manifest/);
     }
+    // Invalid UTF-8 outside the name and version still makes the manifest unreadable.
+    const [head, tail] = [Buffer.from(JSON.stringify({ name, version: key === 'piRoot' ? '1.6.1' : '0.90.0' }).slice(0, -1) + ',"description":"'), Buffer.from('"}')];
+    fs.writeFileSync(file, Buffer.concat([head, Buffer.from('ok'), tail]));
+    assert.doesNotThrow(() => inspectRuntime(input));
+    fs.writeFileSync(file, Buffer.concat([head, Buffer.from([0xff]), tail]));
+    assert.throws(() => inspectRuntime(input), /cannot read .*package\.json/);
     fs.writeFileSync(file, original);
   }
 });
@@ -116,6 +122,30 @@ test('the receiver takes TypeBox from the verified Pi, not from another Pi on PA
   assert.equal(resolve({ TIDD_COMPAT_PI_ROOT: pis.bare }).from, null, 'a verified Pi without TypeBox is a failure, not a reason to use another Pi');
   assert.equal(resolve({ TIDD_COMPAT_PI_ROOT: pis.verified }, '{ prefixes: [] }').root, pis.other, 'an explicit fixture override still wins');
   assert.equal(resolve({ TIDD_COMPAT_PI_ROOT: pis.verified, PI_TIDD_NO_PI_TYPEBOX: '1' }).from, null, 'the off switch still wins');
+});
+
+test('the compatibility command runs its tests whatever test selection or fixture switch it inherits', (t) => {
+  const { testEnvironment } = require('../scripts/compatibility');
+  const inherited = {
+    PATH: 'p', HOME: 'h', npm_config_prefix: 'n', TIDD_COMPAT_PI_ROOT: 'another', NODE_OPTIONS: '--test-only', Node_Path: 'x', NODE_TEST_CONTEXT: 'child-v8',
+    PI_TIDD_NO_PI_TYPEBOX: '1', ISSUE_152_RECEIVER_FIXTURE: '1',
+  };
+  assert.deepEqual(testEnvironment(inherited, 'verified'), { PATH: 'p', HOME: 'h', npm_config_prefix: 'n', TIDD_COMPAT_PI_ROOT: 'verified' });
+  // Every switch the listed tests and their helper read from the environment is one the command drops.
+  for (const file of [...require('../scripts/compatibility').TEST_FILES, 'test/helpers.js']) {
+    const source = readText(file);
+    for (const [, name] of source.matchAll(/(?:process\.env\.|const FIXTURE = ')([A-Z][A-Z0-9_]*)/g)) {
+      if (!['PATH', 'TIDD_COMPAT_PI_ROOT'].includes(name)) assert.deepEqual(testEnvironment({ [name]: '1' }, 'v'), { TIDD_COMPAT_PI_ROOT: 'v' }, `${file} reads ${name}`);
+    }
+  }
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tidd-compat-select-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'failing.test.js');
+  fs.writeFileSync(file, "require('node:test')('named', () => { throw new Error('ran'); });");
+  for (const option of ['--test-name-pattern=^none$', '--test-skip-pattern=.', '--test-only']) {
+    const child = spawnSync(process.execPath, ['--test', file], { encoding: 'utf8', env: testEnvironment({ ...process.env, NODE_OPTIONS: option }, root), timeout: 30000 });
+    assert.equal(child.status, 1, `${option} does not deselect the test`);
+  }
 });
 
 test('a TypeBox beside the receiver replaces the verified Pi\'s only when the receiver depends on it', (t) => {
