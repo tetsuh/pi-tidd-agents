@@ -13,7 +13,7 @@ function convergenceFix(t, severity = 'Major') {
   return r;
 }
 const payload = (t, gate, invocation) => fs.readFileSync(JSON.parse(fs.readFileSync(path.join(t.runDir, `gate-verify-${gate}-${invocation}.json`), 'utf8')).data.path, 'utf8');
-const NEXT = 'the author applies the smallest correction, then a fresh run';
+const NEXT = 'the author corrects each open finding\'s counterexample class across the whole change, not only the instance named, then a fresh run'; // CL-D133
 
 test('Issue #329 AC1 a convergence FIX with no Blocker launches Sol on the same head with the findings as unresolved history', () => {
   for (const severity of ['Major', 'Minor']) {
@@ -87,6 +87,7 @@ test('Issue #329 AC2 a Sol NEEDS DECISION on that path stops for the owner with 
   const s = state(t.runDir);
   assert.equal(s.state, 'WAITING_FOR_OWNER');
   assert.equal(s.reason, 'sol returned NEEDS DECISION');
+  assert.equal(s.nextAction, 'the owner records the decision, then a fresh run', 'the owner acts first, open findings or not (CL-D133)');
   assert.equal(s.invocations.safety, undefined, 'Terra is not launched');
   const comment = fs.readFileSync(s.publication.comment, 'utf8');
   assert.match(comment, /^  CONV-7-X: fixed \(proposed; correction pending\)$/m, 'the convergence finding is published');

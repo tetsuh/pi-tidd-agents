@@ -18,6 +18,8 @@ const { gateLabel: label, bindTarget, guard, readIssue, earlierRounds, trustedCo
 
 const GATES = ['convergence', 'adversarial', 'safety'];
 const ROUND_CAP = 3; // CL-D11
+// The next action where open findings go to the author: a class fixed only where it was named can come back in the next fresh run (CL-D133).
+const CLASS_FIX = 'the author corrects each open finding\'s counterexample class across the whole change, not only the instance named, then a fresh run';
 const CONTRACT_INPUT_FILES = ['skills/closed-loop-pr/SKILL.md', 'skills/closed-loop-shared/references/gate-contract.md', 'skills/closed-loop-shared/references/records.md'];
 // The gates whose verdict stands as MERGE, for the MERGE_READY reason: a gate whose findings are all recorded, or a
 // convergence whose MERGE an external-snapshot change cleared, is not named (#314).
@@ -159,8 +161,8 @@ function result(opts) {
   // CL-D131: a convergence FIX with no Blocker still has Sol review this head, convergence's open findings as unresolved
   // history, not assigned; the run then stops for the author with both gates' findings, before Terra.
   if (open.length && gate === 'convergence' && !open.some((x) => x.severity === 'Blocker')) { s.unresolved = open; s.solAfterFix = open.map((x) => x.findingId); return launch(run, 'adversarial'); }
-  if (gate === 'adversarial' && s.solAfterFix) { s.nextAction = 'the author applies the smallest correction, then a fresh run'; s.invalidated = 'all head-bound evidence once a correction is pushed'; run.stop('WAITING_FOR_OWNER', `${label('convergence')} returned FIX BEFORE MERGE with open finding(s): ${s.solAfterFix.join(', ')}; ${label(gate)} returned ${envelope.verdict}${open.length ? ` with open finding(s): ${open.map((x) => x.findingId).join(', ')}` : ''}`); }
-  if (open.length) { s.nextAction = 'the author applies the smallest correction, then a fresh run'; s.invalidated = 'all head-bound evidence once a correction is pushed'; run.stop('WAITING_FOR_OWNER', `${label(gate)} returned ${envelope.verdict} with open finding(s): ${open.map((x) => x.findingId).join(', ')}`); }
+  if (gate === 'adversarial' && s.solAfterFix) { s.nextAction = CLASS_FIX; s.invalidated = 'all head-bound evidence once a correction is pushed'; run.stop('WAITING_FOR_OWNER', `${label('convergence')} returned FIX BEFORE MERGE with open finding(s): ${s.solAfterFix.join(', ')}; ${label(gate)} returned ${envelope.verdict}${open.length ? ` with open finding(s): ${open.map((x) => x.findingId).join(', ')}` : ''}`); }
+  if (open.length) { s.nextAction = CLASS_FIX; s.invalidated = 'all head-bound evidence once a correction is pushed'; run.stop('WAITING_FOR_OWNER', `${label(gate)} returned ${envelope.verdict} with open finding(s): ${open.map((x) => x.findingId).join(', ')}`); }
   const next = GATES[GATES.indexOf(gate) + 1];
   if (next) return launch(run, next);
   return finalReadiness(run);

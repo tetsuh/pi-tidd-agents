@@ -1,0 +1,42 @@
+{
+  "clauses": [
+    {
+      "id": "CL-D133-record",
+      "marker": "CL-D133",
+      "title": "CL-D133 records what the next action asks of the author",
+      "files": [
+        "contract/CL-D133.md"
+      ],
+      "requires": [
+        "*Owner choice:* Option A.",
+        "the next action is `the author corrects each open finding's counterexample class across the whole change, not only the instance named, then a fresh run`",
+        "the driver does not check that the author did it",
+        "A `NEEDS DECISION` result keeps its own next action, the owner's decision, even with findings open."
+      ]
+    },
+    {
+      "id": "CL-D133-driver",
+      "marker": "CL-D133",
+      "title": "The review-only driver sets the class correction as the next action",
+      "files": [
+        "skills/closed-loop-pr/driver/review.js"
+      ],
+      "requires": [
+        "counterexample class across the whole change, not only the instance named, then a fresh run",
+        "s.nextAction = CLASS_FIX"
+      ]
+    },
+    {
+      "id": "CL-D133-tests",
+      "marker": "CL-D133",
+      "title": "The suite asserts the next action at each stop and the record",
+      "files": [
+        "test/issue-346-class-correction.test.js"
+      ],
+      "requires": [
+        "Issue #346 AC1",
+        "Issue #346 AC2"
+      ]
+    }
+  ]
+}
