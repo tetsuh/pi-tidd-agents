@@ -62,7 +62,9 @@ test('the compatibility command hands the Pi it verified to the tests and return
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const install = (dir, name, version) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, version })); };
   const env = { ...process.env, HOME: root, USERPROFILE: root, npm_config_prefix: root, NPM_CONFIG_PREFIX: root };
-  for (const key of ['NODE_TEST_CONTEXT', 'TIDD_EXPECT_PI_VERSION', 'TIDD_EXPECT_SUBAGENTS_VERSION']) delete env[key];
+  // NODE_TEST_CONTEXT stays: under it an uncorrected child runs no test file and still exits 0.
+  env.NODE_TEST_CONTEXT = 'child-v8';
+  for (const key of ['TIDD_EXPECT_PI_VERSION', 'TIDD_EXPECT_SUBAGENTS_VERSION']) delete env[key];
   const pi = path.join(root, ...(process.platform === 'win32' ? [] : ['lib']), 'node_modules', '@earendil-works', 'pi-coding-agent');
   install(pi, '@earendil-works/pi-coding-agent', '1.6.1');
   install(path.join(root, '.pi', 'agent', 'npm', 'node_modules', 'pi-subagents'), 'pi-subagents', '0.90.0');
@@ -71,12 +73,18 @@ test('the compatibility command hands the Pi it verified to the tests and return
   fs.mkdirSync(path.join(repo, 'test'));
   fs.copyFileSync(repoPath('scripts/compatibility.js'), path.join(repo, 'scripts', 'compatibility.js'));
   const files = require('../scripts/compatibility').TEST_FILES;
-  const run = () => spawnSync(process.execPath, [path.join(repo, 'scripts', 'compatibility.js')], { encoding: 'utf8', env, timeout: 60000 });
+  const run = (extra = {}) => spawnSync(process.execPath, [path.join(repo, 'scripts', 'compatibility.js')], { encoding: 'utf8', env: { ...env, ...extra }, timeout: 60000 });
   for (const file of files) fs.writeFileSync(path.join(repo, file), '');
   fs.writeFileSync(path.join(repo, files[0]), `require('node:fs').writeFileSync(${JSON.stringify(seen)}, String(process.env.TIDD_COMPAT_PI_ROOT));`);
   const passed = run();
   assert.equal(passed.status, 0, passed.stderr + passed.stdout);
   assert.equal(fs.readFileSync(seen, 'utf8'), pi, 'the tests receive the package root the preflight read');
+  assert.equal(run({ TIDD_EXPECT_PI_VERSION: '1.6.1', TIDD_EXPECT_SUBAGENTS_VERSION: '0.90.0' }).status, 0, 'matching pins pass');
+  for (const [key, message] of [['TIDD_EXPECT_PI_VERSION', /Pi version mismatch: expected 9\.9\.9/], ['TIDD_EXPECT_SUBAGENTS_VERSION', /pi-subagents version mismatch: expected 9\.9\.9/]]) {
+    const refused = run({ [key]: '9.9.9' });
+    assert.equal(refused.status, 1, key);
+    assert.match(refused.stderr, message);
+  }
   fs.writeFileSync(path.join(repo, files[1]), 'process.exit(1);');
   assert.equal(run().status, 1, 'a failing test process fails the command');
 });
@@ -108,6 +116,36 @@ test('the receiver takes TypeBox from the verified Pi, not from another Pi on PA
   assert.equal(resolve({ TIDD_COMPAT_PI_ROOT: pis.bare }).from, null, 'a verified Pi without TypeBox is a failure, not a reason to use another Pi');
   assert.equal(resolve({ TIDD_COMPAT_PI_ROOT: pis.verified }, '{ prefixes: [] }').root, pis.other, 'an explicit fixture override still wins');
   assert.equal(resolve({ TIDD_COMPAT_PI_ROOT: pis.verified, PI_TIDD_NO_PI_TYPEBOX: '1' }).from, null, 'the off switch still wins');
+});
+
+test('a TypeBox beside the receiver replaces the verified Pi\'s only when the receiver depends on it', (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tidd-compat-hoisted-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const modules = path.join(root, 'node_modules'), receiver = path.join(modules, 'pi-subagents'), pi = path.join(root, 'pi');
+  const typebox = (at, origin) => {
+    fs.mkdirSync(at, { recursive: true });
+    fs.writeFileSync(path.join(at, 'package.json'), JSON.stringify({ name: 'typebox', version: '0.0.0', exports: { '.': './index.mjs' } }));
+    fs.writeFileSync(path.join(at, 'index.mjs'), `export const origin = '${origin}';`);
+  };
+  typebox(path.join(modules, 'typebox'), 'hoisted');
+  typebox(path.join(pi, 'node_modules', 'typebox'), 'pi');
+  fs.writeFileSync(path.join(pi, 'package.json'), JSON.stringify({ name: '@earendil-works/pi-coding-agent', version: '1.6.1' }));
+  fs.mkdirSync(receiver);
+  fs.writeFileSync(path.join(receiver, 'schemas.mjs'), "export { origin } from 'typebox';");
+  const load = (manifest, extra) => {
+    fs.writeFileSync(path.join(receiver, 'package.json'), JSON.stringify({ name: 'pi-subagents', version: '0.90.0', ...manifest }));
+    const env = { ...process.env, ...extra };
+    for (const key of ['PI_TIDD_NO_PI_TYPEBOX', 'TIDD_COMPAT_PI_ROOT']) if (!(key in extra)) delete env[key];
+    const script = `const source = require(${JSON.stringify(repoPath('test/helpers.js'))}).receiverTypebox(${JSON.stringify(receiver)});
+      import(require('node:url').pathToFileURL(${JSON.stringify(path.join(receiver, 'schemas.mjs'))}).href).then(({ origin }) => process.stdout.write(JSON.stringify([source.from, origin])));`;
+    const child = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', env, timeout: 30000 });
+    assert.equal(child.status, 0, child.stderr);
+    return JSON.parse(child.stdout);
+  };
+  const peer = { peerDependencies: { typebox: '*' } }, dependency = { dependencies: { typebox: '1.1.38' } };
+  assert.deepEqual(load(peer, { TIDD_COMPAT_PI_ROOT: pi }), ['pi', 'pi'], 'a hoisted peer is not the receiver\'s own');
+  assert.deepEqual(load(dependency, { TIDD_COMPAT_PI_ROOT: pi }), ['receiver', 'hoisted'], 'a declared dependency is, wherever npm placed it');
+  assert.deepEqual(load(peer, {}), ['receiver', 'hoisted'], 'ordinary npm test discovery is unchanged');
 });
 
 test('the compatibility command fails before running tests when runtimes are absent', (t) => {
