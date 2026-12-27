@@ -15,13 +15,16 @@ const TEST_FILES = Object.freeze([
   'test/package.test.js',
 ]);
 
+// SemVer 2.0.0, the grammar npm requires of a package version.
+const SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
 function installedVersion(root, name) {
   const file = path.join(root, 'package.json');
   let manifest;
   try { manifest = JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch (error) { throw new Error(`cannot read ${file}: ${error.message}`); }
-  if (!manifest || manifest.name !== name || typeof manifest.version !== 'string' || !manifest.version.trim()) {
-    throw new Error(`invalid runtime manifest ${file}: expected ${name} with a version`);
+  if (!manifest || manifest.name !== name || typeof manifest.version !== 'string' || !SEMVER.test(manifest.version)) {
+    throw new Error(`invalid runtime manifest ${file}: expected ${name} with a SemVer version`);
   }
   return manifest.version;
 }
@@ -38,18 +41,24 @@ function inspectRuntime({ piRoot, subagentsRoot, expectedPi, expectedSubagents }
 function main() {
   try {
     // Match the discovery paths the receiver and package tests use, not a guessed
-    // global prefix or a package resolved from this repository's node_modules.
+    // global prefix or a package resolved from this repository's node_modules. npm is asked
+    // from the directory the tests run in, so both read the same npm configuration.
+    const repository = path.resolve(__dirname, '..');
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    const root = spawnSync(npm, ['root', '--global'], { encoding: 'utf8', shell: process.platform === 'win32', timeout: 30000 });
+    const root = spawnSync(npm, ['root', '--global'], { cwd: repository, encoding: 'utf8', shell: process.platform === 'win32', timeout: 30000 });
     if (root.error || root.status !== 0 || !root.stdout.trim()) throw new Error(`npm root --global failed: ${root.error?.message || root.stderr || root.signal || root.status}`);
+    const piRoot = path.join(root.stdout.trim(), '@earendil-works', 'pi-coding-agent');
     const report = inspectRuntime({
-      piRoot: path.join(root.stdout.trim(), '@earendil-works', 'pi-coding-agent'),
+      piRoot,
       subagentsRoot: path.join(os.homedir(), '.pi', 'agent', 'npm', 'node_modules', 'pi-subagents'),
       expectedPi: process.env.TIDD_EXPECT_PI_VERSION,
       expectedSubagents: process.env.TIDD_EXPECT_SUBAGENTS_VERSION,
     });
     process.stdout.write(`Runtime compatibility: ${JSON.stringify(report)}\n`);
-    const tests = spawnSync(process.execPath, ['--test', ...TEST_FILES], { cwd: path.resolve(__dirname, '..'), stdio: 'inherit' });
+    const tests = spawnSync(process.execPath, ['--test', ...TEST_FILES], {
+      // The receiver tests take TypeBox from this Pi alone, not from another one on PATH.
+      cwd: repository, stdio: 'inherit', env: { ...process.env, TIDD_COMPAT_PI_ROOT: piRoot },
+    });
     if (tests.error || tests.signal) throw new Error(`test process failed: ${tests.error?.message || tests.signal}`);
     process.exitCode = tests.status ?? 1;
   } catch (error) {
