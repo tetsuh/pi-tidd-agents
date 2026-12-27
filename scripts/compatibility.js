@@ -15,7 +15,7 @@ const TEST_FILES = Object.freeze([
   'test/package.test.js',
 ]);
 
-// SemVer 2.0.0, the grammar npm requires of a package version.
+// SemVer 2.0.0, stricter than npm's own parser, which also accepts a leading `v` and surrounding space.
 const SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 function installedVersion(root, name) {
@@ -56,8 +56,9 @@ function main() {
     });
     process.stdout.write(`Runtime compatibility: ${JSON.stringify(report)}\n`);
     const tests = spawnSync(process.execPath, ['--test', ...TEST_FILES], {
-      // The receiver tests take TypeBox from this Pi alone, not from another one on PATH.
-      cwd: repository, stdio: 'inherit', env: { ...process.env, TIDD_COMPAT_PI_ROOT: piRoot },
+      // A receiver that does not depend on TypeBox takes it from this Pi alone (receiverTypebox in test/helpers.js).
+      // An inherited NODE_TEST_CONTEXT would make the runner skip every file and still exit 0.
+      cwd: repository, stdio: 'inherit', env: { ...process.env, TIDD_COMPAT_PI_ROOT: piRoot, NODE_TEST_CONTEXT: undefined },
     });
     if (tests.error || tests.signal) throw new Error(`test process failed: ${tests.error?.message || tests.signal}`);
     process.exitCode = tests.status ?? 1;
