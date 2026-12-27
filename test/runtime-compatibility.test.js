@@ -40,7 +40,7 @@ test('compatibility preflight refuses malformed or unrelated runtime manifests',
   const input = fixture(t);
   for (const [key, name] of [['piRoot', '@earendil-works/pi-coding-agent'], ['subagentsRoot', 'pi-subagents']]) {
     const file = path.join(input[key], 'package.json'), original = fs.readFileSync(file);
-    for (const source of ['not json', 'null', '[]', JSON.stringify({ name: 'another-package', version: '1.6.1' }), JSON.stringify({ name }), JSON.stringify({ name, version: 90 }), JSON.stringify({ name, version: '' }), ...['not-semver', '1.6', 'v1.6.1', '01.6.1', '1.6.1-', '1.6.1-01', '1.6.1\n', ' 1.6.1'].map((version) => JSON.stringify({ name, version }))]) {
+    for (const source of ['not json', `\ufeff${original}`, 'null', '[]', JSON.stringify({ name: 'another-package', version: '1.6.1' }), JSON.stringify({ name }), JSON.stringify({ name, version: 90 }), JSON.stringify({ name, version: '' }), ...['not-semver', '1.6', 'v1.6.1', '01.6.1', '1.6.1-', '1.6.1-01', '1.6.1\n', ' 1.6.1'].map((version) => JSON.stringify({ name, version }))]) {
       fs.writeFileSync(file, source);
       assert.throws(() => inspectRuntime(input), /cannot read|invalid runtime manifest/);
     }
@@ -79,12 +79,23 @@ test('the compatibility command hands the Pi it verified to the tests and return
   fs.mkdirSync(path.join(repo, 'test'));
   fs.copyFileSync(repoPath('scripts/compatibility.js'), path.join(repo, 'scripts', 'compatibility.js'));
   const files = require('../scripts/compatibility').TEST_FILES;
-  const run = (extra = {}) => spawnSync(process.execPath, [path.join(repo, 'scripts', 'compatibility.js')], { encoding: 'utf8', env: { ...env, ...extra }, timeout: 60000 });
+  const run = (extra = {}, cwd = repo) => spawnSync(process.execPath, [path.join(repo, 'scripts', 'compatibility.js')], { cwd, encoding: 'utf8', env: { ...env, ...extra }, timeout: 60000 });
   for (const file of files) fs.writeFileSync(path.join(repo, file), '');
-  fs.writeFileSync(path.join(repo, files[0]), `require('node:fs').writeFileSync(${JSON.stringify(seen)}, String(process.env.TIDD_COMPAT_PI_ROOT));`);
-  const passed = run();
+  fs.writeFileSync(path.join(repo, files[0]), `const inherited = ['NODE_OPTIONS', 'PI_TIDD_NO_PI_TYPEBOX', 'ISSUE_152_RECEIVER_FIXTURE'].filter((name) => name in process.env);
+    require('node:fs').writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ pi: process.env.TIDD_COMPAT_PI_ROOT, inherited }));`);
+  const passed = run({ NODE_OPTIONS: '--test-only', PI_TIDD_NO_PI_TYPEBOX: '1', ISSUE_152_RECEIVER_FIXTURE: '1' });
   assert.equal(passed.status, 0, passed.stderr + passed.stdout);
-  assert.equal(fs.readFileSync(seen, 'utf8'), pi, 'the tests receive the package root the preflight read');
+  assert.deepEqual(JSON.parse(fs.readFileSync(seen, 'utf8')), { pi, inherited: [] }, 'the tests receive the package root the preflight read, and no inherited switch');
+  // The preflight's npm sees what the tests' npm sees: a prefix that needs a dropped variable resolves for neither.
+  const npmrc = path.join(root, 'npmrc');
+  fs.writeFileSync(npmrc, 'prefix=${NODE_COMPAT_FIXTURE}\n');
+  const unresolved = run({ npm_config_prefix: undefined, NPM_CONFIG_PREFIX: undefined, NPM_CONFIG_USERCONFIG: npmrc, NODE_COMPAT_FIXTURE: root });
+  assert.equal(unresolved.status, 1, 'the preflight does not read a Pi the tests cannot find');
+  assert.match(unresolved.stderr, /tidd-compatibility: cannot read/);
+  // A relative home names one directory for the preflight and another for the tests, which run in the repository.
+  const relative = run({ HOME: '.', USERPROFILE: '.' }, root);
+  assert.equal(relative.status, 1);
+  assert.match(relative.stderr, /home directory is not an absolute path/);
   assert.equal(run({ TIDD_EXPECT_PI_VERSION: '1.6.1', TIDD_EXPECT_SUBAGENTS_VERSION: '0.90.0' }).status, 0, 'matching pins pass');
   for (const [key, message] of [['TIDD_EXPECT_PI_VERSION', /Pi version mismatch: expected 9\.9\.9/], ['TIDD_EXPECT_SUBAGENTS_VERSION', /pi-subagents version mismatch: expected 9\.9\.9/]]) {
     const refused = run({ [key]: '9.9.9' });
@@ -124,7 +135,7 @@ test('the receiver takes TypeBox from the verified Pi, not from another Pi on PA
   assert.equal(resolve({ TIDD_COMPAT_PI_ROOT: pis.verified, PI_TIDD_NO_PI_TYPEBOX: '1' }).from, null, 'the off switch still wins');
 });
 
-test('the compatibility command runs its tests whatever test selection or fixture switch it inherits', (t) => {
+test('the test environment drops every inherited test selection and fixture switch', (t) => {
   const { testEnvironment } = require('../scripts/compatibility');
   const inherited = {
     PATH: 'p', HOME: 'h', npm_config_prefix: 'n', TIDD_COMPAT_PI_ROOT: 'another', NODE_OPTIONS: '--test-only', Node_Path: 'x', NODE_TEST_CONTEXT: 'child-v8',
