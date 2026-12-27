@@ -44,22 +44,24 @@ function inspectRuntime({ piRoot, subagentsRoot, expectedPi, expectedSubagents }
 // A receiver that does not depend on TypeBox takes it from the verified Pi (receiverTypebox in test/helpers.js).
 function testEnvironment(inherited, piRoot) {
   const kept = Object.entries(inherited).filter(([key]) => !/^(?:NODE_|PI_TIDD_|ISSUE_)/i.test(key));
-  return { ...Object.fromEntries(kept), TIDD_COMPAT_PI_ROOT: piRoot };
+  return { ...Object.fromEntries(kept), TIDD_COMPAT_PI_ROOT: piRoot }; // undefined until the preflight has read it
 }
 
 function main() {
   try {
     // Match the discovery paths the receiver and package tests use, not a guessed
     // global prefix or a package resolved from this repository's node_modules. npm is asked
-    // from the directory the tests run in, so both read the same npm configuration.
+    // from the directory, and with the environment, the tests run in, so both get the same answer.
     const repository = path.resolve(__dirname, '..');
+    const home = os.homedir();
+    if (!path.isAbsolute(home)) throw new Error('the home directory is not an absolute path');
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    const root = spawnSync(npm, ['root', '--global'], { cwd: repository, encoding: 'utf8', shell: process.platform === 'win32', timeout: 30000 });
+    const root = spawnSync(npm, ['root', '--global'], { cwd: repository, env: testEnvironment(process.env), encoding: 'utf8', shell: process.platform === 'win32', timeout: 30000 });
     if (root.error || root.status !== 0 || !root.stdout.trim()) throw new Error(`npm root --global failed: ${root.error?.message || root.stderr || root.signal || root.status}`);
     const piRoot = path.join(root.stdout.trim(), '@earendil-works', 'pi-coding-agent');
     const report = inspectRuntime({
       piRoot,
-      subagentsRoot: path.join(os.homedir(), '.pi', 'agent', 'npm', 'node_modules', 'pi-subagents'),
+      subagentsRoot: path.join(home, '.pi', 'agent', 'npm', 'node_modules', 'pi-subagents'),
       expectedPi: process.env.TIDD_EXPECT_PI_VERSION,
       expectedSubagents: process.env.TIDD_EXPECT_SUBAGENTS_VERSION,
     });
