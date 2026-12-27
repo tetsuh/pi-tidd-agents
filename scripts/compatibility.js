@@ -21,7 +21,8 @@ const SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*
 function installedVersion(root, name) {
   const file = path.join(root, 'package.json');
   let manifest;
-  try { manifest = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  // Fatal decoding: a plain 'utf8' read would replace invalid bytes and accept a corrupt manifest.
+  try { manifest = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(file))); }
   catch (error) { throw new Error(`cannot read ${file}: ${error.message}`); }
   if (!manifest || manifest.name !== name || typeof manifest.version !== 'string' || !SEMVER.test(manifest.version)) {
     throw new Error(`invalid runtime manifest ${file}: expected ${name} with a SemVer version`);
@@ -36,6 +37,14 @@ function inspectRuntime({ piRoot, subagentsRoot, expectedPi, expectedSubagents }
     if (expected !== undefined && expected !== actual) throw new Error(`${name} version mismatch: expected ${expected}, installed ${actual}`);
   }
   return { node: process.versions.node, pi, subagents };
+}
+
+// The environment the tests run in. Inherited Node settings (`NODE_OPTIONS` test filters, `NODE_TEST_CONTEXT`,
+// `NODE_PATH`) and this suite's own fixture switches could deselect tests, or change what they load, and still exit 0.
+// A receiver that does not depend on TypeBox takes it from the verified Pi (receiverTypebox in test/helpers.js).
+function testEnvironment(inherited, piRoot) {
+  const kept = Object.entries(inherited).filter(([key]) => !/^(?:NODE_|PI_TIDD_|ISSUE_)/i.test(key));
+  return { ...Object.fromEntries(kept), TIDD_COMPAT_PI_ROOT: piRoot };
 }
 
 function main() {
@@ -56,9 +65,7 @@ function main() {
     });
     process.stdout.write(`Runtime compatibility: ${JSON.stringify(report)}\n`);
     const tests = spawnSync(process.execPath, ['--test', ...TEST_FILES], {
-      // A receiver that does not depend on TypeBox takes it from this Pi alone (receiverTypebox in test/helpers.js).
-      // An inherited NODE_TEST_CONTEXT would make the runner skip every file and still exit 0.
-      cwd: repository, stdio: 'inherit', env: { ...process.env, TIDD_COMPAT_PI_ROOT: piRoot, NODE_TEST_CONTEXT: undefined },
+      cwd: repository, stdio: 'inherit', env: testEnvironment(process.env, piRoot),
     });
     if (tests.error || tests.signal) throw new Error(`test process failed: ${tests.error?.message || tests.signal}`);
     process.exitCode = tests.status ?? 1;
@@ -69,4 +76,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { inspectRuntime, TEST_FILES };
+module.exports = { inspectRuntime, testEnvironment, TEST_FILES };
