@@ -47,6 +47,7 @@ Requirements differ between the two ways of using this package:
 
 | Use | Requirement |
 | --- | --- |
+| Issue refinement | Parent-session dialogue using Pi and read-only GitHub access (`gh`); no subagent role or model preflight. |
 | Standalone agents | À la carte. Run whichever agents resolve in your environment; an unavailable model affects only that one agent. |
 | Closed-loop workflow | Composes a fixed set of five agents: four formal roles plus the non-authoritative convergence reviewer. The complete loop needs all five; a single command needs only the agents in its own preflight, and a disabled convergence reviewer skips its stage. |
 
@@ -121,6 +122,20 @@ Review-only is the default:
 Reviews the pull request without editing files, changing git state, committing, pushing, posting to GitHub, or touching any external service. Replies and patches are drafted for you to review, not published.
 
 `/tidd-issue` reviews an Issue the same way and publishes nothing; the *Reference* section states both rounds in full.
+
+### Understand a proposal before reviewing it
+
+```text
+/tidd-refinement <issue-ref>
+```
+
+Use `/tidd-refinement` (or `/skill:tidd-refinement`) for an optional conversation about an existing Issue, even before its acceptance criteria are settled. It works in the parent session, explaining why a proposal helps, what it changes, its costs, and what remains uncertain. A number refers to the current repository; `owner/repo#number` or an Issue URL names a repository explicitly. Continue questions in the conversation rather than adding command flags.
+
+You do not need to diagnose your own confusion. Saying "I don't know" is enough to try a smaller concrete example or step back to a prerequisite, without a quiz or a request to design the explanation yourself. The aim is an informed choice, including rejection or deferral, not agreement with the assistant.
+
+Refinement inspects evidence and may draft a concise decision in the conversation; it does not edit files, publish to GitHub, run experiments, or start agents or review gates. These are parent-session instructions, not a runtime sandbox. Publishing a draft requires a separately authorized action, and `/tidd-issue` remains the separate formal review of the recorded Issue. No readiness verdict comes from refinement (CL-D134).
+
+This first version is a prototype: discovery and packaging tests do not establish explanation quality. Try it on an actual Issue and adjust the dialogue rather than treating the examples as a fixed template.
 
 ## What a round produces
 

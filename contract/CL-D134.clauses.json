@@ -1,0 +1,27 @@
+{
+  "clauses": [
+    {
+      "id": "CL-D134-entry",
+      "marker": "CL-D134",
+      "title": "Refinement is an explicit parent-session consultation",
+      "files": ["skills/tidd-refinement/SKILL.md"],
+      "requires": ["Use only when explicitly invoked through /tidd-refinement or /skill:tidd-refinement", "Stay in the parent conversation", "An Issue without Acceptance criteria is a valid consultation starting point."]
+    },
+    {
+      "id": "CL-D134-boundary",
+      "marker": "CL-D134",
+      "title": "Consultation carries no mutation or readiness authority",
+      "files": ["skills/tidd-refinement/SKILL.md"],
+      "section": "## Boundaries and handoff",
+      "requires": ["Do not edit repository files or change Git state.", "Do not post, edit, or close anything on GitHub.", "Do not launch subagents or formal gates.", "Refinement emits no readiness verdict", "Silence or a tentative response is not approval."]
+    },
+    {
+      "id": "CL-D134-dialogue",
+      "marker": "CL-D134",
+      "title": "Uncertainty prompts a different explanation rather than a quiz",
+      "files": ["skills/tidd-refinement/SKILL.md"],
+      "section": "## Dialogue",
+      "requires": ["do not require them to locate the confusion", "one concrete example", "Make it possible to reject or defer your recommendation.", "not a mandatory response template"]
+    }
+  ]
+}

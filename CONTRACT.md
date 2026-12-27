@@ -84,6 +84,7 @@ Each record is its own file under `contract/`, listed here in order. The contrac
 - [contract/CL-D131.md](contract/CL-D131.md) — Review-only runs Sol after a convergence FIX BEFORE MERGE with no Blocker
 - [contract/CL-D132.md](contract/CL-D132.md) — A Minor that only finds a test-power gap is a deferred follow-up
 - [contract/CL-D133.md](contract/CL-D133.md) — The next action at a review-only stop on open findings asks for the class correction
+- [contract/CL-D134.md](contract/CL-D134.md) — Issue refinement is optional parent-session consultation
 - [contract/CL-D126.md](contract/CL-D126.md) — A body-claim counterexample is a Minor reword corrected in the timeline
 - [contract/CL-D125.md](contract/CL-D125.md) — The packaged driver collects no separate enterprise policy
 - [contract/CL-D124.md](contract/CL-D124.md) — The version-2 Issue schema has no candidate field
