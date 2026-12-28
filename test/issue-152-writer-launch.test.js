@@ -16,7 +16,7 @@ const { createRequire } = require('node:module');
 const { pathToFileURL } = require('node:url');
 
 const helpers = require('../skills/closed-loop-pr/helpers');
-const { readText, readContract, repoPath, sectionOf, receiverTypebox, RECEIVER_WRONG, toolPathChanges } = require('./helpers');
+const { readText, readContract, repoPath, sectionOf, receiverTypebox, RECEIVER_WRONG, toolPathChanges, flatLaunch, receiverLaunchTool } = require('./helpers');
 
 const CREATED = Object.freeze({
   kind: 'linked',
@@ -38,14 +38,16 @@ test('Issue #152 the builder composes the writer launch, and the parent states o
   assert.equal(request.task, TASK);
   assert.equal(request.cwd, CREATED.path, 'the workspace the run created');
   // The fields CL-D80 fixed, now emitted rather than typed by the parent.
-  assert.equal(request.acceptance, false);
   assert.equal(request.timeoutMs, 3600000);
-  assert.equal(request.checkpointBeforeDeadlineMs, 600000);
   assert.equal(request.async, true);
   assert.equal(request.context, 'fork');
-  assert.equal(request.outputMode, 'inline');
+  // pi-subagents 0.91.0 refuses these three at the top level and takes them inside `options` (#351).
+  assert.deepEqual(request.options, { outputMode: 'inline', acceptance: false, checkpointBeforeDeadlineMs: 600000 });
   // The complete set: dropping a field the builder must emit, or adding one, fails here.
-  assert.deepEqual(Object.keys(request).sort(), ['acceptance', 'agent', 'async', 'checkpointBeforeDeadlineMs', 'context', 'cwd', 'outputMode', 'task', 'timeoutMs']);
+  assert.deepEqual(Object.keys(request).sort(), ['agent', 'async', 'context', 'cwd', 'options', 'task', 'timeoutMs']);
+  // Each launch owns its `options`: a caller that changes one cannot change the next.
+  request.options.acceptance = true;
+  assert.equal(build({}).data.request.options.acceptance, false);
 });
 
 // The fields the declared shape reads of a clone fallback, not the whole `workspace_create` clone result, which also
@@ -112,10 +114,11 @@ const RECEIVER = path.join(os.homedir(), '.pi', 'agent', 'npm', 'node_modules', 
 // The minimum this package contracts (CL-D25). The surfaces these cases drive arrived after 0.36.0, and CL-D80's
 // `checkpointBeforeDeadlineMs` arrived in 0.68.0, so an install below the minimum is a refusal, never a skip: only a
 // missing package skips (ADV-158-RECEIVER-MINIMUM-DRIFT, owner decision on PR #158).
-const RECEIVER_MINIMUM = '0.70.0';
+const RECEIVER_MINIMUM = '0.77.0';
 // The modules pi itself loads. 0.70.0 ships compiled JavaScript where 0.69.0 shipped TypeScript, so these are driven
-// from the installation directly rather than copied out and type-stripped (#160).
-const RECEIVER_MODULES = ['src/extension/schemas.js', 'src/extension/public-execution.js', 'src/runs/shared/acceptance.js'];
+// from the installation directly rather than copied out and type-stripped (#160). `subagent-options.js` is what reads
+// `options`; it arrived in 0.77.0, and an older receiver drops the settings in there without an error (#351).
+const RECEIVER_MODULES = ['src/extension/schemas.js', 'src/extension/public-execution.js', 'src/runs/shared/acceptance.js', 'src/extension/subagent-options.js'];
 // Absence is the installation root's own absence, observed without following a link: a root that is there but
 // carries no readable manifest is an installation this run cannot drive, and CL-D25 says that fails naming the
 // minimum rather than skipping (ADV-163-MISSING-MANIFEST-SKIPS).
@@ -141,7 +144,7 @@ function requireReceiverSources() {
   }
 }
 
-// `0.70.0-rc1` is below `0.70.0`, and a version this cannot read is below everything: the comparison is fail-closed
+// `0.77.0-rc1` is below `0.77.0`, and a version this cannot read is below everything: the comparison is fail-closed
 // in both directions rather than producing NaN (ADV158D-PRERELEASE-NAN).
 function belowMinimum(version) {
   // SemVer 2.0.0: numeric identifiers without leading zeros, an optional dot-separated prerelease, and optional build
@@ -169,18 +172,18 @@ test('Issue #152 an installed receiver below the contracted minimum is a failure
 // pi-subagents is not installed — which is every CI run (ADV158E-TABLE-SKIPPED-IN-CI).
 test('Issue #152 the version comparison is SemVer precedence, and fail-closed', () => {
   for (const [version, below] of [
-    ['0.36.0', true], ['0.7.0', true], ['0.69.0', true], ['0.69.9', true], ['0.70.0', false], ['0.700.0', false], ['1.0.0', false], ['0.70.1', false],
+    ['0.36.0', true], ['0.7.0', true], ['0.76.0', true], ['0.76.9', true], ['0.77.0', false], ['0.770.0', false], ['1.0.0', false], ['0.77.1', false],
     // A prerelease is below its own release; a prerelease of a higher version is not below the minimum.
-    ['0.70.0-rc1', true], ['0.70.0-rc.1', true], ['0.70.0-0', true], ['0.70.1-rc1', false],
+    ['0.77.0-rc1', true], ['0.77.0-rc.1', true], ['0.77.0-0', true], ['0.77.1-rc1', false],
     // Build metadata carries no precedence at all, so it neither raises nor lowers a version
     // (ADV-158-SEMVER-BUILD-METADATA).
-    ['0.70.0+build.1', false], ['0.71.0+build.1', false], ['0.70.0+build-1', false], ['0.70.0-rc.1+build.1', true], ['0.36.0+build.1', true],
+    ['0.77.0+build.1', false], ['0.78.0+build.1', false], ['0.77.0+build-1', false], ['0.77.0-rc.1+build.1', true], ['0.36.0+build.1', true],
     // Not SemVer, so not readable, so below everything: the refusal side, which a widened pattern would quietly open
     // (ADV158E-PRERELEASE-CLASS-UNPINNED, ADV158E-BUILD-CLASS-UNPINNED, ADV158E-LEADING-ZERO-ACCEPTED).
-    [undefined, true], ['0.70', true], ['0.70.0+', true], ['0.70.0-', true], ['0.70.0+a+b', true], ['0.70.1-rc_1', true],
-    ['v0.70.0', true], [' 0.70.0', true], ['0.70.0\n', true], ['00.70.0', true], ['0.070.0', true], ['0.70.0+.', true],
+    [undefined, true], ['0.77', true], ['0.77.0+', true], ['0.77.0-', true], ['0.77.0+a+b', true], ['0.77.1-rc_1', true],
+    ['v0.77.0', true], [' 0.77.0', true], ['0.77.0\n', true], ['00.77.0', true], ['0.077.0', true], ['0.77.0+.', true],
     // A lone hyphen is a build identifier SemVer allows, so this one is readable and not below.
-    ['0.70.0+-', false],
+    ['0.77.0+-', false],
   ]) {
     assert.equal(belowMinimum(version), below, `${JSON.stringify(version)} against ${RECEIVER_MINIMUM}`);
   }
@@ -195,6 +198,7 @@ test('Issue #152 the contracted minimum is the one the package documents', () =>
   assert.ok(record.includes(`The validated minimum is \`${RECEIVER_MINIMUM}\``), `CL-D25 must state ${RECEIVER_MINIMUM}`);
   assert.match(record, /`checkpointBeforeDeadlineMs` arrived in `0\.68\.0`/, 'the record states why the old minimum could not stand');
   assert.match(record, /`0\.70\.0` ships compiled JavaScript where `0\.69\.0` shipped TypeScript/, 'the record states why the minimum moved again');
+  assert.match(record, /`0\.77\.0` is the first version whose `subagent` tool reads `options`/, 'and why it moved to this one (#351)');
   const readme = readText('README.md');
   assert.ok(readme.includes(`**${RECEIVER_MINIMUM} or newer**`), `the README must require ${RECEIVER_MINIMUM} or newer`);
   // Not only the superseded minimum: any version the README names is a claim about what this package supports, and a
@@ -225,11 +229,10 @@ async function receiver() {
     try {
       typebox = await import(pathToFileURL(createRequire(path.join(typeboxSource.root, 'package.json')).resolve('typebox/value')).href);
     } catch (error) { return unusable('cannot resolve its own typebox', error); }
-    // pi-subagents 0.77.0 split the tool schema (#287): `SubagentParams` keeps a dozen top-level fields and an untyped
-    // `options`, `SubagentFlatParams` declares every field with its type, and a tool call passes through
-    // `flattenSubagentToolOptions`, which keeps top-level fields as given. Before 0.77.0 the one schema did both.
-    const flattened = schemas.SubagentFlatParams ? await load('src/extension/subagent-options.js') : { flattenSubagentToolOptions: (params) => params };
-    const api = { SubagentParams: schemas.SubagentParams, FlatParams: schemas.SubagentFlatParams ?? schemas.SubagentParams, flatten: flattened.flattenSubagentToolOptions, normalize: execution.normalizePublicSubagentExecution, validateAcceptanceInput: acceptance.validateAcceptanceInput, Value: typebox.Value };
+    // `SubagentFlatParams` declares every field with its type (#287). The tool a call meets first has its own schema and
+    // moves the fields inside `options` to the top level (#351).
+    const tool = await receiverLaunchTool(RECEIVER, load);
+    const api = { ToolParams: tool.schema, FlatParams: schemas.SubagentFlatParams, lower: tool.lower, normalize: execution.normalizePublicSubagentExecution, validateAcceptanceInput: acceptance.validateAcceptanceInput, Value: typebox.Value };
     // A dynamic import yields a namespace, so a renamed export is `undefined` rather than a link error.
     for (const [name, value] of Object.entries(api)) if (value === undefined) unusable(`exports no ${name}`);
     receiverApi = api;
@@ -239,18 +242,20 @@ async function receiver() {
 
 // What the installed pi-subagents says about one launch request, from its own schema and validators.
 async function askReceiver(request) {
-  const { SubagentParams, FlatParams, flatten, normalize, validateAcceptanceInput, Value } = await receiver();
+  const { ToolParams, FlatParams, lower, normalize, validateAcceptanceInput, Value } = await receiver();
   // The tool path runs first, and what it passes on is what the receiver normalizes (ADV-288-TOOL-PATH-SELF-COMPARISON).
-  const tool = toolPathChanges(flatten, request), normalized = normalize(tool.passed);
+  // A request it refuses is normalized as it would have come out, so each later check still answers for itself.
+  const flat = flatLaunch(request), tool = await toolPathChanges(lower, request).catch((error) => ({ refused: error.message }));
+  const normalized = normalize(tool.passed ?? structuredClone(flat));
   return {
     // The names and types come from the flat schema; the tool schema and the tool path are what a tool call meets first.
     declared: Object.keys(FlatParams.properties ?? {}),
-    schema: { valid: Value.Check(FlatParams, request), errors: [...Value.Errors(FlatParams, request)].map((error) => error.message), paths: [...new Set([...Value.Errors(FlatParams, request)].map((error) => error.instancePath ?? error.path))].sort() },
+    schema: { valid: Value.Check(FlatParams, flat), errors: [...Value.Errors(FlatParams, flat)].map((error) => error.message), paths: [...new Set([...Value.Errors(FlatParams, flat)].map((error) => error.instancePath ?? error.path))].sort() },
     // Each emitted field set to a wrong value on its own: the keys the flat schema still accepts that way (#287).
-    untyped: Object.keys(request).filter((key) => !Object.hasOwn(RECEIVER_WRONG, key) || Value.Check(FlatParams, { ...request, [key]: RECEIVER_WRONG[key] })),
-    tool: { valid: Value.Check(SubagentParams, request), unchanged: tool.unchanged },
+    untyped: Object.keys(flat).filter((key) => !Object.hasOwn(RECEIVER_WRONG, key) || Value.Check(FlatParams, { ...flat, [key]: RECEIVER_WRONG[key] })),
+    tool: { valid: Value.Check(ToolParams, request), unchanged: tool.unchanged === true, refused: tool.refused },
     normalized: normalized.ok === false ? { ok: false, error: normalized.error } : { ok: true, params: normalized.params },
-    acceptanceErrors: validateAcceptanceInput(request.acceptance),
+    acceptanceErrors: validateAcceptanceInput(flat.acceptance),
   };
 }
 
@@ -260,30 +265,32 @@ test('Issue #152 the receiver accepts the built request, and its schema declares
   const answer = await askReceiver(request);
   // The declared names come from the receiver's schema object; the validation below runs that schema over the request.
   assert.ok(answer.declared.includes('agent') && answer.declared.includes('task') && answer.declared.includes('cwd'), 'the receiver schema was loaded, not guessed');
-  for (const key of Object.keys(request)) assert.equal(answer.declared.includes(key), true, `the receiver declares ${key}`);
+  for (const key of Object.keys(flatLaunch(request))) assert.equal(answer.declared.includes(key), true, `the receiver declares ${key}`);
   assert.deepEqual([answer.schema.valid, answer.schema.errors], [true, []], 'the receiver schema validates the built request');
   assert.equal(answer.tool.valid, true, 'the tool schema accepts the built request');
-  assert.equal(answer.tool.unchanged, true, 'the tool path passes the built request on unchanged, in place or as a copy (#287)');
+  assert.equal(answer.tool.refused, undefined, 'the tool does not refuse the built request (#351)');
+  assert.equal(answer.tool.unchanged, true, 'the tool path passes every built value on unchanged, in place or as a copy (#287)');
   assert.deepEqual(answer.untyped, [], 'the flat schema types every field the builder emits');
   assert.equal(answer.normalized.ok, true, `the receiver normalizes the built request without an error: ${answer.normalized.error}`);
   assert.deepEqual(answer.acceptanceErrors, [], 'the receiver validates the built acceptance without an error');
   // What the receiver makes of the request is what the builder emitted, plus the `output` default it injects itself.
-  assert.deepEqual(answer.normalized.params, { ...request, output: true });
+  assert.deepEqual(answer.normalized.params, { ...flatLaunch(request), output: true });
 });
 
 test('Issue #152 the receiver schema is run, not merely read', { skip: receiverSkip }, async () => {
   requireReceiverSources();
-  // The flat schema (`SubagentParams` before 0.77.0, #287) declares no `additionalProperties: false`, and `normalizePublicSubagentExecution` type-checks
+  // The flat schema declares no `additionalProperties: false`, and `normalizePublicSubagentExecution` type-checks
   // only a few fields, so reading the declared names alone would accept a request with every value wrong
   // (ADV-152-RECEIVER-SCHEMA-NOT-DRIVEN). The schema itself is what refuses this one.
-  const wrong = { ...build({}).data.request, context: 'bogus', async: 'yes', outputMode: 'nope', timeoutMs: '3600000', checkpointBeforeDeadlineMs: -5 };
+  const wrong = { ...build({}).data.request, context: 'bogus', async: 'yes', timeoutMs: '3600000', options: { outputMode: 'nope', acceptance: false, checkpointBeforeDeadlineMs: -5 } };
   const answer = await askReceiver(wrong);
   assert.equal(answer.normalized.ok, true, 'the normalizer alone accepts it, which is why the schema is run');
+  assert.equal(typeof answer.tool.refused, 'string', 'the tool refuses wrong values inside options (#351)');
   assert.deepEqual(answer.acceptanceErrors, [], 'the acceptance validator alone accepts it too');
   assert.equal(answer.schema.valid, false, JSON.stringify(answer.schema));
   assert.deepEqual(answer.schema.paths, ['/async', '/checkpointBeforeDeadlineMs', '/context', '/outputMode', '/timeoutMs'], JSON.stringify(answer.schema.errors));
   // CONV-288-AC2-ALL-BAD-REQUEST: one request with every emitted value wrong at once is refused at each of them.
-  const request = build({}).data.request, { FlatParams, Value } = await receiver();
+  const request = flatLaunch(build({}).data.request), { FlatParams, Value } = await receiver();
   const allWrong = Object.fromEntries(Object.keys(request).map((key) => [key, RECEIVER_WRONG[key]]));
   assert.equal(Value.Check(FlatParams, allWrong), false, 'the flat schema refuses the all-wrong request');
   // `Value.Errors` stops listing after a few errors, so each value is run through the schema's own field schema instead.
@@ -295,11 +302,11 @@ test('Issue #152 the receiver refuses what the parent composed by hand', { skip:
   const request = build({}).data.request;
   // PR #149 run 1: `preflight` beside a one-child launch. The builder emits no such key; here the receiver says why.
   const withPreflight = await askReceiver({ ...request, preflight: { lanes: [] } });
-  // pi-subagents 0.74.0 reworded the refusal; the refusal itself is what this pins.
+  // pi-subagents 0.74.0 and 0.91.0 reworded the refusal; the refusal itself is what this pins.
   assert.equal(withPreflight.normalized.ok, false);
-  assert.match(withPreflight.normalized.error, /^preflight requires (?:workflowScript or workflowScriptPath|workflow: true or a workflow script path)\.$/);
+  assert.match(withPreflight.normalized.error, /^preflight requires .*workflow ?script/i);
   // Issue #150: an evidence kind pi-subagents does not know. The builder emits `acceptance: false`, which it accepts.
-  const invented = await askReceiver({ ...request, acceptance: { level: 'checked', evidence: ['tests-pass'] } });
+  const invented = await askReceiver({ ...request, options: { ...request.options, acceptance: { level: 'checked', evidence: ['tests-pass'] } } });
   assert.equal(invented.acceptanceErrors.length, 1, JSON.stringify(invented.acceptanceErrors));
   assert.match(invented.acceptanceErrors[0], /^acceptance\.evidence\[0\] "tests-pass" is not a supported evidence kind\./);
   assert.deepEqual((await askReceiver(request)).acceptanceErrors, [], 'the built request is the control for both refusals');
@@ -353,11 +360,11 @@ test('Issue #152 the packaged CLI builds the launch from a workspace the CLI cre
     assert.deepEqual(built.data.request, helpers.buildWriterLaunch({ created, task: TASK }).data.request);
     assert.equal(built.data.request.cwd, created.path);
     assert.equal(built.data.request.agent, 'tidd-autofix-worker');
-    assert.equal(built.data.request.acceptance, false);
+    assert.equal(built.data.request.options.acceptance, false);
     if (!receiverSkip) {
       requireReceiverSources();
       const answer = await askReceiver(built.data.request);
-      assert.deepEqual([answer.schema.valid, answer.normalized.ok, answer.acceptanceErrors], [true, true, []], JSON.stringify(answer));
+      assert.deepEqual([answer.tool.valid, answer.tool.unchanged, answer.schema.valid, answer.normalized.ok, answer.acceptanceErrors], [true, true, true, true, []], JSON.stringify(answer));
     }
   });
 });
@@ -391,7 +398,8 @@ test('Issue #152 the record states the fields the builder emits', () => {
   const pairs = [...choice.matchAll(/`([A-Za-z]+): ("?[A-Za-z0-9_-]+"?)`/g)].map((match) => [match[1], read(match[2])]);
   const stated = new Map(pairs);
   assert.equal(stated.size, pairs.length, 'the record states each field once');
-  const request = build({}).data.request;
+  const built = build({}).data.request, request = flatLaunch(built);
+  assert.ok(choice.includes(`${Object.keys(built.options).map((key) => `\`${key}\``).join(', ').replace(/, (?=[^,]*$)/, ' and ')} travel inside \`options\``), 'the record states which fields travel inside options (#351)');
   for (const [field, value] of stated) assert.deepEqual(request[field], value, `the record states ${field}: ${JSON.stringify(value)}`);
   // The statement is complete as well as true: every emitted field except the two the parent supplies is stated.
   assert.deepEqual([...stated.keys()].sort(), Object.keys(request).filter((key) => key !== 'task' && key !== 'cwd').sort());
@@ -416,8 +424,8 @@ test('Issue #152 an installed receiver missing its sources fails naming the mini
       encoding: 'utf8', timeout: 300000, cwd: repoPath('.'), env,
     });
     assert.notEqual(child.status, 0, `the fixture run must fail: ${child.stdout.slice(-400)}`);
-    assert.match(child.stdout, /is below the contracted minimum 0\.70\.0 \(CL-D25\)/, 'the version is reported against the minimum');
-    assert.match(child.stdout, /carries no src\/extension\/schemas\.js; the contracted minimum is 0\.70\.0 \(CL-D25\)/, 'each receiver case names the missing module');
+    assert.match(child.stdout, /is below the contracted minimum 0\.77\.0 \(CL-D25\)/, 'the version is reported against the minimum');
+    assert.match(child.stdout, /carries no src\/extension\/schemas\.js; the contracted minimum is 0\.77\.0 \(CL-D25\)/, 'each receiver case names the missing module');
     // Nothing skipped but this case, which the child was told to leave alone.
     const skipped = Number(/^# skipped (\d+)$/m.exec(child.stdout)?.[1]);
     assert.equal(skipped, 1, `only the fixture case may be skipped: ${child.stdout.slice(-400)}`);
@@ -432,13 +440,13 @@ test('Issue #152 an installed receiver missing its sources fails naming the mini
       encoding: 'utf8', timeout: 300000, env,
     });
     assert.notEqual(corrupt.status, 0, 'an unreadable manifest fails the run');
-    assert.match(corrupt.stdout, /is below the contracted minimum 0\.70\.0 \(CL-D25\)/, 'an unreadable manifest is reported against the minimum');
+    assert.match(corrupt.stdout, /is below the contracted minimum 0\.77\.0 \(CL-D25\)/, 'an unreadable manifest is reported against the minimum');
     assert.doesNotMatch(corrupt.stdout, /SyntaxError/, `no parser error reaches the report: ${corrupt.stdout.slice(-400)}`);
 
     // A receiver whose module files exist but whose dependencies do not: the presence check passes and the loader is
     // what must name the state, with nothing left in flight to land after the case ends
     // (ADV160-LOADER-ORPHANS-ON-RESOLVE-FAILURE).
-    fs.writeFileSync(path.join(fake, 'package.json'), JSON.stringify({ name: 'pi-subagents', version: '0.70.0' }));
+    fs.writeFileSync(path.join(fake, 'package.json'), JSON.stringify({ name: 'pi-subagents', version: '0.77.0' }));
     for (const module of RECEIVER_MODULES) {
       fs.mkdirSync(path.join(fake, path.dirname(module)), { recursive: true });
       fs.writeFileSync(path.join(fake, module), 'export const nothing = 1;' + String.fromCharCode(10));
@@ -448,7 +456,7 @@ test('Issue #152 an installed receiver missing its sources fails naming the mini
     });
     assert.notEqual(undrivable.status, 0, 'a receiver that cannot be driven fails the run');
     assert.match(undrivable.stdout, /cannot resolve its own typebox/, `the loader names the state: ${undrivable.stdout.slice(-400)}`);
-    assert.match(undrivable.stdout, /the contracted minimum is 0\.70\.0 \(CL-D25\)/, 'and names the minimum with it');
+    assert.match(undrivable.stdout, /the contracted minimum is 0\.77\.0 \(CL-D25\)/, 'and names the minimum with it');
     assert.doesNotMatch(undrivable.stdout, /unhandledRejection|asynchronous activity after the test ended/, `no import is left in flight: ${undrivable.stdout.slice(-400)}`);
 
     // An installation root that is there and carries no manifest at all: present, unusable, and reported as such
@@ -459,7 +467,7 @@ test('Issue #152 an installed receiver missing its sources fails naming the mini
       encoding: 'utf8', timeout: 300000, env,
     });
     assert.notEqual(manifestless.status, 0, 'a present installation root without a manifest fails the run');
-    assert.match(manifestless.stdout, /pi-subagents with no readable package\.json is below the contracted minimum 0\.70\.0 \(CL-D25\)/, `the state is named: ${manifestless.stdout.slice(-400)}`);
+    assert.match(manifestless.stdout, /pi-subagents with no readable package\.json is below the contracted minimum 0\.77\.0 \(CL-D25\)/, `the state is named: ${manifestless.stdout.slice(-400)}`);
     assert.equal(Number(/^# skipped (\d+)$/m.exec(manifestless.stdout)?.[1]), 1, 'only the fixture case may be skipped');
 
     // A root this process cannot even look at: present, unusable, and not absence
@@ -477,7 +485,7 @@ test('Issue #152 an installed receiver missing its sources fails naming the mini
           encoding: 'utf8', timeout: 300000, env,
         });
         assert.notEqual(unreadable.status, 0, 'a root that cannot be probed fails the run');
-        assert.match(unreadable.stdout, /is below the contracted minimum 0\.70\.0 \(CL-D25\)/, `the state is named: ${unreadable.stdout.slice(-400)}`);
+        assert.match(unreadable.stdout, /is below the contracted minimum 0\.77\.0 \(CL-D25\)/, `the state is named: ${unreadable.stdout.slice(-400)}`);
         assert.equal(Number(/^# skipped (\d+)$/m.exec(unreadable.stdout)?.[1]), 1, 'only the fixture case may be skipped');
       }
     } finally { fs.chmodSync(enclosing, 0o700); }

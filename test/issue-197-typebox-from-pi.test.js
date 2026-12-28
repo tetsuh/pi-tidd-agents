@@ -24,7 +24,7 @@ test('Issue #197 the receiver typebox resolves from the installed pi package whe
   const source = helpers.receiverTypebox(receiver);
   assert.match(source.from, /^(?:receiver|pi)$/, `the source is named: ${JSON.stringify(source)}`);
   const schemas = await import(pathToFileURL(path.join(receiver, 'src/extension/schemas.js')).href);
-  assert.equal(typeof schemas.SubagentParams, 'object', 'the receiver schema module loads');
+  assert.equal(typeof schemas.SubagentFlatParams, 'object', 'the receiver schema module loads');
 });
 
 test('Issue #197 with no pi package the loader names the state instead of guessing', (t) => {
@@ -128,6 +128,42 @@ test('Issue #197 a receiver reached through a symlink loads its schema with the 
   assert.deepEqual(JSON.parse(child.stdout || '{}'), { from: 'pi', keys: ['agent'], check: 'function' }, child.stderr);
 });
 
+// #351: from 0.91.0 the receiver also imports packages only Pi supplies. A TypeBox npm placed beside the receiver answers
+// the TypeBox question, but says nothing about those.
+test('Issue #351 a receiver with its own typebox still takes the Pi packages from the installed pi', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'i351-host-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pack = (at, name, origin) => {
+    fs.mkdirSync(at, { recursive: true });
+    fs.writeFileSync(path.join(at, 'package.json'), JSON.stringify({ name, version: '0.0.0', exports: { '.': './index.mjs' } }));
+    fs.writeFileSync(path.join(at, 'index.mjs'), `export const origin = '${origin}';\n`);
+  };
+  const pis = ['found', 'verified'].map((name) => {
+    const pi = path.join(root, name, 'lib', 'node_modules', '@earendil-works', 'pi-coding-agent');
+    pack(path.join(pi, 'node_modules', '@earendil-works', 'pi-ai'), '@earendil-works/pi-ai', name);
+    fs.writeFileSync(path.join(pi, 'package.json'), JSON.stringify({ name: '@earendil-works/pi-coding-agent', version: '0.0.0' }));
+    return pi;
+  });
+  fs.writeFileSync(path.join(pis[0], 'pi'), ''); // PATH finds this Pi through its own directory
+  const receiver = path.join(root, 'receiver');
+  pack(path.join(receiver, 'node_modules', 'typebox'), 'typebox', 'receiver');
+  fs.writeFileSync(path.join(receiver, 'package.json'), JSON.stringify({ name: 'pi-subagents', version: '0.91.0', dependencies: { typebox: '*' } }));
+  fs.writeFileSync(path.join(receiver, 'tool.mjs'), "import { origin as typebox } from 'typebox';\nimport { origin as ai } from '@earendil-works/pi-ai';\nexport default [typebox, ai];\n");
+  const load = (extra) => {
+    const env = { ...process.env, PATH: pis[0], ...extra }; delete env.PI_TIDD_NO_PI_TYPEBOX; if (!extra.TIDD_COMPAT_PI_ROOT) delete env.TIDD_COMPAT_PI_ROOT;
+    const child = spawnSync(process.execPath, ['-e', `const source = require(${JSON.stringify(path.join(__dirname, 'helpers.js'))}).receiverTypebox(${JSON.stringify(receiver)});
+      import(${JSON.stringify(pathToFileURL(path.join(receiver, 'tool.mjs')).href)}).then((tool) => process.stdout.write(JSON.stringify([source.from, ...tool.default])));`], { encoding: 'utf8', env, timeout: 30000 });
+    assert.equal(child.status, 0, child.stderr);
+    return JSON.parse(child.stdout);
+  };
+  assert.deepEqual(load({}), ['receiver', 'receiver', 'found']);
+  assert.deepEqual(load({ TIDD_COMPAT_PI_ROOT: pis[1] }), ['receiver', 'receiver', 'verified'], 'test:compat takes them from the Pi it verified');
+  // The verified Pi comes first even where npm placed another copy beside the receiver.
+  pack(path.join(receiver, 'node_modules', '@earendil-works', 'pi-ai'), '@earendil-works/pi-ai', 'hoisted');
+  assert.deepEqual(load({}), ['receiver', 'receiver', 'hoisted']);
+  assert.deepEqual(load({ TIDD_COMPAT_PI_ROOT: pis[1] }), ['receiver', 'receiver', 'verified']);
+});
+
 // ADV-198-CLD25-ERROR-OMITS-MINIMUM: CL-D25 says a receiver that cannot be driven fails naming the minimum; the #159
 // receiver case must say so too when no typebox resolves.
 test('Issue #197 the #159 receiver case names the state and the minimum when no typebox resolves', (t) => {
@@ -139,7 +175,7 @@ test('Issue #197 the #159 receiver case names the state and the minimum when no 
   const child = spawnSync(process.execPath, ['--test', '--test-reporter=tap', path.join(__dirname, 'issue-159-gate-launch-cwd.test.js')], { encoding: 'utf8', env, timeout: 300000 });
   assert.notEqual(child.status, 0, 'the receiver case fails');
   assert.match(child.stdout, /cannot resolve its own typebox/);
-  assert.match(child.stdout, /the contracted minimum is 0\.70\.0 \(CL-D25\)/);
+  assert.match(child.stdout, /the contracted minimum is 0\.77\.0 \(CL-D25\)/);
 });
 
 // CONV-198-NPM-PREFIX-NOT-DISCOVERED: the global root is npm's own answer (`npm prefix -g`), which reads npm's
