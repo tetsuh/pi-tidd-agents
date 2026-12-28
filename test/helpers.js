@@ -497,23 +497,29 @@ function receiverTypebox(receiver, options = {}) {
   if (!source) {
     const dependsOnTypebox = () => { try { return Boolean(JSON.parse(fs.readFileSync(path.join(receiver, 'package.json'), 'utf8')).dependencies?.typebox); } catch { return false; } };
     const piOnly = Boolean(verified) && !dependsOnTypebox();
+    const findPi = () => verified ? (isPiPackage(verified) ? verified : null) : piPackageRoot(pathEnv, prefixes);
+    // Node reports a module's real directory as its parent, so both the given and the canonical receiver count
+    // (ADV-198-SYMLINK-RECEIVER-TYPEBOX). A retry that fails too rethrows the receiver's own error.
+    const inside = [...new Set([receiver, canonical])].map((dir) => pathToFileURL(dir + path.sep).href);
+    const fromPi = (names, pi, only) => registerHooks({ resolve(specifier, context, next) {
+      if (!names.test(specifier) || !inside.some((prefix) => String(context.parentURL || '').startsWith(prefix))) return next(specifier, context);
+      const parent = () => { const root = pi(); return root && { ...context, parentURL: pathToFileURL(path.join(root, 'package.json')).href }; };
+      if (only) return next(specifier, parent() || context);
+      try { return next(specifier, context); } catch (error) {
+        const retry = parent();
+        if (!retry) throw error;
+        try { return next(specifier, retry); } catch { throw error; }
+      }
+    } });
+    // From 0.91.0 the receiver imports packages only Pi supplies (#351), wherever its TypeBox comes from.
+    fromPi(/^@earendil-works\/pi-[a-z-]+(?:\/|$)/, findPi, Boolean(verified));
     try { if (piOnly) throw new Error('typebox comes from the verified pi'); createRequire(path.join(receiver, 'package.json')).resolve('typebox'); source = { from: 'receiver', root: receiver }; } catch {
-      const pi = verified ? (isPiPackage(verified) ? verified : null) : piPackageRoot(pathEnv, prefixes);
+      const pi = findPi();
       let resolvable = false;
       if (pi) try { createRequire(path.join(pi, 'package.json')).resolve('typebox'); resolvable = true; } catch { /* named below */ }
       if (!resolvable) source = { from: null, problem: 'cannot resolve its own typebox: neither the receiver nor an installed pi package carries it' };
       else {
-        // Node reports a module's real directory as its parent, so both the given and the canonical receiver count
-        // (ADV-198-SYMLINK-RECEIVER-TYPEBOX). A retry that fails too rethrows the receiver's own error.
-        const inside = [...new Set([receiver, canonical])].map((dir) => pathToFileURL(dir + path.sep).href), parentURL = pathToFileURL(path.join(pi, 'package.json')).href;
-        registerHooks({ resolve(specifier, context, next) {
-          const wanted = /^(?:typebox|@earendil-works\/pi-[a-z-]+)(?:\/|$)/.test(specifier) && inside.some((prefix) => String(context.parentURL || '').startsWith(prefix));
-          if (wanted && piOnly) return next(specifier, { ...context, parentURL });
-          try { return next(specifier, context); } catch (error) {
-            if (!wanted) throw error;
-            try { return next(specifier, { ...context, parentURL }); } catch { throw error; }
-          }
-        } });
+        fromPi(/^typebox(?:\/|$)/, () => pi, piOnly);
         source = { from: 'pi', root: pi };
       }
     }
