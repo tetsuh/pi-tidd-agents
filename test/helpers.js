@@ -460,15 +460,20 @@ function receiverTypebox(receiver, options = {}) {
   const off = Boolean(process.env.PI_TIDD_NO_PI_TYPEBOX);
   const pathEnv = options.pathEnv ?? (off ? '' : process.env.PATH);
   const prefixes = options.prefixes ?? (off ? [] : () => npmPrefixes());
-  const key = JSON.stringify([receiver, pathEnv, typeof prefixes === 'function' ? 'npm' : prefixes]);
+  // `npm run test:compat` names the Pi it verified (CL-D21): that one or none, never another Pi on PATH, and never a copy
+  // npm merely hoisted beside a receiver that does not depend on typebox. A caller's own options and the off switch come first.
+  const verified = !off && options.pathEnv === undefined && options.prefixes === undefined ? process.env.TIDD_COMPAT_PI_ROOT : undefined;
+  const key = JSON.stringify([receiver, pathEnv, typeof prefixes === 'function' ? 'npm' : prefixes, verified]);
   if (receiverTypeboxSources.has(key)) return receiverTypeboxSources.get(key);
   const { createRequire, registerHooks } = require('node:module');
   const { pathToFileURL } = require('node:url');
   let source, canonical;
   try { canonical = fs.realpathSync(receiver); } catch (error) { source = { from: null, problem: `cannot resolve its own typebox: the receiver is not readable (${error.code})` }; }
   if (!source) {
-    try { createRequire(path.join(receiver, 'package.json')).resolve('typebox'); source = { from: 'receiver', root: receiver }; } catch {
-      const pi = piPackageRoot(pathEnv, prefixes);
+    const dependsOnTypebox = () => { try { return Boolean(JSON.parse(fs.readFileSync(path.join(receiver, 'package.json'), 'utf8')).dependencies?.typebox); } catch { return false; } };
+    const piOnly = Boolean(verified) && !dependsOnTypebox();
+    try { if (piOnly) throw new Error('typebox comes from the verified pi'); createRequire(path.join(receiver, 'package.json')).resolve('typebox'); source = { from: 'receiver', root: receiver }; } catch {
+      const pi = verified ? (isPiPackage(verified) ? verified : null) : piPackageRoot(pathEnv, prefixes);
       let resolvable = false;
       if (pi) try { createRequire(path.join(pi, 'package.json')).resolve('typebox'); resolvable = true; } catch { /* named below */ }
       if (!resolvable) source = { from: null, problem: 'cannot resolve its own typebox: neither the receiver nor an installed pi package carries it' };
@@ -477,8 +482,10 @@ function receiverTypebox(receiver, options = {}) {
         // (ADV-198-SYMLINK-RECEIVER-TYPEBOX). A retry that fails too rethrows the receiver's own error.
         const inside = [...new Set([receiver, canonical])].map((dir) => pathToFileURL(dir + path.sep).href), parentURL = pathToFileURL(path.join(pi, 'package.json')).href;
         registerHooks({ resolve(specifier, context, next) {
+          const wanted = (specifier === 'typebox' || specifier.startsWith('typebox/')) && inside.some((prefix) => String(context.parentURL || '').startsWith(prefix));
+          if (wanted && piOnly) return next(specifier, { ...context, parentURL });
           try { return next(specifier, context); } catch (error) {
-            if (!((specifier === 'typebox' || specifier.startsWith('typebox/')) && inside.some((prefix) => String(context.parentURL || '').startsWith(prefix)))) throw error;
+            if (!wanted) throw error;
             try { return next(specifier, { ...context, parentURL }); } catch { throw error; }
           }
         } });
