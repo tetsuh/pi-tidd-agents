@@ -189,6 +189,37 @@ test('a TypeBox beside the receiver replaces the verified Pi\'s only when the re
   assert.deepEqual(load(peer, {}), ['receiver', 'hoisted'], 'ordinary npm test discovery is unchanged');
 });
 
+test('Skill discovery uses the verified Pi and fails without it, and never asks npm again', (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tidd-compat-skills-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pi = path.join(root, 'verified'), core = path.join(pi, 'dist', 'core');
+  fs.mkdirSync(core, { recursive: true });
+  fs.writeFileSync(path.join(pi, 'package.json'), JSON.stringify({ name: '@earendil-works/pi-coding-agent', version: '1.6.1' }));
+  fs.writeFileSync(path.join(core, 'skills.js'), `const path = require('node:path');
+    exports.loadSkillsFromDir = ({ dir }) => ({ diagnostics: [], skills: ['closed-loop-issue', 'closed-loop-pr'].map((name) => ({ name, filePath: path.join(dir, name, 'SKILL.md') })) });`);
+  // The test runner sets NODE_TEST_CONTEXT itself, so npm's answer inside a test can differ from the preflight's.
+  const npmrc = path.join(root, 'npmrc');
+  fs.writeFileSync(npmrc, `prefix=${root}/\${NODE_TEST_CONTEXT?}\n`);
+  const name = 'Issue #24 installed Pi discovery matches structural discovery when available';
+  // TAP escapes the `#` in the name, so its line is found by what follows it.
+  const run = (extra) => {
+    const env = { ...process.env, NPM_CONFIG_USERCONFIG: npmrc, ...extra };
+    for (const key of ['NODE_TEST_CONTEXT', 'npm_config_prefix', 'NPM_CONFIG_PREFIX', ...('TIDD_COMPAT_PI_ROOT' in extra ? [] : ['TIDD_COMPAT_PI_ROOT'])]) delete env[key];
+    const child = spawnSync(process.execPath, ['--test', '--test-reporter=tap', `--test-name-pattern=^${name}$`, repoPath('test/package.test.js')], { encoding: 'utf8', env, timeout: 60000 });
+    return { status: child.status, line: child.stdout.split('\n').find((line) => /^\s*(?:not )?ok /.test(line) && line.includes(name.split('#')[1]))?.trim(), output: child.stdout + child.stderr };
+  };
+  const verified = run({ TIDD_COMPAT_PI_ROOT: pi });
+  assert.equal(verified.status, 0, verified.output);
+  assert.match(verified.line ?? '', /^ok \d+ - /, verified.output);
+  assert.doesNotMatch(verified.line, /# SKIP/, 'the verified Pi is driven, not skipped');
+  const missing = run({ TIDD_COMPAT_PI_ROOT: path.join(root, 'missing') });
+  assert.equal(missing.status, 1, 'a verified Pi that cannot be read is a failure, not a skip');
+  assert.match(missing.output, /the verified Pi is not installed/);
+  const ordinary = run({});
+  assert.equal(ordinary.status, 0, ordinary.output);
+  assert.match(ordinary.line ?? '', /# SKIP Pi is not installed/, 'ordinary npm test still skips without a Pi');
+});
+
 test('the compatibility command fails before running tests when runtimes are absent', (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tidd-no-runtime-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
