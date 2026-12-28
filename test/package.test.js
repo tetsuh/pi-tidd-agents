@@ -25,6 +25,8 @@ const SKILLS = {
   'closed-loop-pr': 'skills/closed-loop-pr/SKILL.md',
 };
 
+const ALL_SKILLS = { ...SKILLS, 'tidd-refinement': 'skills/tidd-refinement/SKILL.md' };
+
 // #249 deleted the four PR mode references (CL-D119); the package ships none of them.
 const DELETED_MODE_REFERENCES = ['review-only.md', 'autofix.md', 'autofix-addendum.md', 'helper-map.md'].map((file) => `skills/closed-loop-pr/references/${file}`);
 const PR_PUBLICATION_TEMPLATE = 'skills/closed-loop-pr/references/publish-review.sh';
@@ -82,8 +84,10 @@ const REPOSITORY_SPECIFIC_SKILL_PROSE = [
 const PROMPTS = {
   'prompts/tidd-issue.md': { hint: '<issue-ref>', skill: 'closed-loop-issue', skillFile: SKILLS['closed-loop-issue'] },
   'prompts/tidd-pr.md': { hint: '<pr-ref> [autofix]', skill: 'closed-loop-pr', skillFile: SKILLS['closed-loop-pr'] },
+  'prompts/tidd-refinement.md': { hint: '<issue-ref>', skill: 'tidd-refinement', skillFile: ALL_SKILLS['tidd-refinement'] },
 };
 const FORBIDDEN_PROMPT_RESTATEMENTS = {
+  'prompts/tidd-refinement.md': [/Do not post/, /Do not launch/, /readiness verdict/],
   'prompts/tidd-issue.md': [
     /Under CL-D31 and CL-D32/,
     /equivalent entrypoints/,
@@ -114,7 +118,7 @@ function normalizedSentences(text) {
     .filter((sentence) => [...sentence].length >= 60);
 }
 
-const FALSIFICATION_ARTIFACTS = [...Object.values(SKILLS), PR_PUBLICATION_TEMPLATE, ...Object.values(SHARED_REFERENCES), ...Object.keys(PROMPTS)];
+const FALSIFICATION_ARTIFACTS = [...Object.values(ALL_SKILLS), PR_PUBLICATION_TEMPLATE, ...Object.values(SHARED_REFERENCES), ...Object.keys(PROMPTS)];
 const GENERIC_FALSIFICATION_EVIDENCE = 'authoritative files of the repository under review';
 const ABSENT_RECORD_RULE = 'that absence is not itself a finding';
 
@@ -226,7 +230,7 @@ test('Issue #24 duplicate normalization handles newline and whitespace equivalen
   assert.equal([...left[0]].length, 62);
 });
 
-test('Issue #24 shared references are named once and do not create a third discovered Skill', () => {
+test('Issue #24 shared references are named once and create no discovered Skill of their own', () => {
   for (const skill of Object.values(SKILLS)) {
     const text = readText(skill);
     for (const relative of ['../closed-loop-shared/references/gate-contract.md', '../closed-loop-shared/references/records.md']) {
@@ -243,7 +247,7 @@ test('Issue #24 shared references are named once and do not create a third disco
     }
   };
   walk(repoPath('skills'));
-  assert.deepEqual(discovered.sort(), ['skills/closed-loop-issue', 'skills/closed-loop-pr']);
+  assert.deepEqual(discovered.sort(), ['skills/closed-loop-issue', 'skills/closed-loop-pr', 'skills/tidd-refinement']);
   for (const file of Object.values(SHARED_REFERENCES)) {
     const shared = readText(file);
     assert.doesNotMatch(shared, /SKILL\.md|^---$/m, `${file} must remain a bare documentation reference`);
@@ -307,14 +311,17 @@ test('Issue #24 installed Pi discovery matches structural discovery when availab
   const discovery = installedPiSkills.api.loadSkillsFromDir({ dir: repoPath('skills'), source: 'Issue #24 package test' });
   validateDiscoveryDiagnostics(discovery);
   const discoveredNames = discovery.skills.map((skill) => skill.name).sort();
-  assert.deepEqual(discoveredNames, ['closed-loop-issue', 'closed-loop-pr']);
+  assert.deepEqual(discoveredNames, ['closed-loop-issue', 'closed-loop-pr', 'tidd-refinement']);
+  // Keep the Skill advertised so the thin /tidd-refinement prompt can locate it;
+  // its description limits invocation, as the existing review Skills do.
+  assert.equal(discovery.skills.find((skill) => skill.name === 'tidd-refinement').disableModelInvocation, false);
   const discoveredPaths = discovery.skills
     .map((skill) => path.relative(repoRoot, skill.filePath).replace(/\\/g, '/')).sort();
-  assert.deepEqual(discoveredPaths, ['skills/closed-loop-issue/SKILL.md', 'skills/closed-loop-pr/SKILL.md']);
+  assert.deepEqual(discoveredPaths, Object.values(ALL_SKILLS).sort());
 });
 
-test('both skills are valid Agent Skills definitions', () => {
-  for (const [name, file] of Object.entries(SKILLS)) {
+test('all skills are valid Agent Skills definitions', () => {
+  for (const [name, file] of Object.entries(ALL_SKILLS)) {
     assert.ok(exists(file), `missing skill: ${file}`);
     const frontmatter = parseFrontmatter(readText(file));
     assert.ok(frontmatter, `${file} has no frontmatter`);
@@ -379,7 +386,7 @@ test('Issue #19 PR Skill ends on the PR gate role-authority block and names no d
 });
 
 test('shipped skills omit repository-specific test-suite commentary', () => {
-  for (const file of [...Object.values(SKILLS), ...Object.values(SHARED_REFERENCES)]) {
+  for (const file of [...Object.values(ALL_SKILLS), ...Object.values(SHARED_REFERENCES)]) {
     const text = readText(file);
     for (const forbidden of REPOSITORY_SPECIFIC_SKILL_PROSE) {
       assert.doesNotMatch(text, forbidden, `${file} contains repository-specific test commentary: ${forbidden}`);
@@ -412,7 +419,7 @@ test('falsification guidance does not require a package-specific development rec
   }
 });
 
-test('both prompt templates expose accurate argument hints', () => {
+test('all prompt templates expose accurate argument hints', () => {
   for (const [file, expected] of Object.entries(PROMPTS)) {
     assert.ok(exists(file), `missing prompt template: ${file}`);
     const frontmatter = parseFrontmatter(readText(file));
@@ -466,7 +473,7 @@ test('Issue #22 removed prompt clauses retain named Skill-scoped enforcement', (
 });
 
 test('no skill, shared reference, or prompt hard-codes a model ID', () => {
-  const files = [...Object.values(SKILLS), ...Object.values(SHARED_REFERENCES), ...Object.keys(PROMPTS)];
+  const files = [...Object.values(ALL_SKILLS), ...Object.values(SHARED_REFERENCES), ...Object.keys(PROMPTS)];
   for (const file of files) {
     const text = readText(file);
     assert.doesNotMatch(
@@ -567,7 +574,8 @@ test('Issue #25 packed artifacts do not require the unpackaged development recor
     // 41 since CL-D89 added helpers/publish.js, the writer's packaged commit and push; 42 since CL-D91 added helpers/payload.js;
     // 44 since CL-D93 added the driver's run.js and review.js; 45 since its readiness.js split from run.js; 46 since
     // phases.js holds the phases a later driver shares with it; 49 since CL-D96 added autofix.js, paths.js, and writer.js; 50 since CL-D116 added message.js; 46 since CL-D119 deleted the four mode references; 47 since CL-D122 added issue.js.
-    assert.equal(files.length, 47, `packed file count changed: ${files.join(', ')}`);
+    // #344 adds the consultation Skill, prompt, and optional examples, not another gate.
+    assert.equal(files.length, 50, `packed file count changed: ${files.join(', ')}`);
     assert.ok(!files.includes('CONTRACT.md'));
     for (const file of FALSIFICATION_ARTIFACTS) {
       assert.ok(files.includes(file), `packed tarball is missing ${file}`);
@@ -592,6 +600,9 @@ test('the packed tarball contains the closed-loop resources', () => {
     'skills/closed-loop-issue/SKILL.md',
     'skills/closed-loop-pr/SKILL.md',
     ...Object.values(SHARED_REFERENCES),
+    'skills/tidd-refinement/SKILL.md',
+    'skills/tidd-refinement/references/examples.md',
+    'prompts/tidd-refinement.md',
     'prompts/tidd-issue.md',
     'prompts/tidd-pr.md',
     'README.md',
