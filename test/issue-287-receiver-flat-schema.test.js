@@ -23,7 +23,7 @@ test('Issue #287 the receiver regression reads the flat schema and drives the to
 test('Issue #351 CL-D81 names what the regression drives, and CL-D25 records the minimum and what an older receiver does', () => {
   const d81 = readText('contract/CL-D81.md');
   assert.match(d81, /the receiver's flat parameter schema \(`SubagentFlatParams`, #287\), run over the document and not only read for the names it declares/);
-  assert.match(d81, /the `subagent` tool the receiver registers, whose schema accepts the request and whose argument handling passes every value on unchanged \(#351\)/);
+  assert.match(d81, /the receiver's `subagent` tool schema and its own argument handling, which must accept the request and pass every value on unchanged, driven from 0\.91\.0 through the tool the receiver registers \(#351\)/);
   const d25 = readText('contract/CL-D25.md');
   assert.match(d25, /pi-subagents 0\.78\.0 is validated \(#287\)\./);
   assert.match(d25, /an older receiver accepts the launch and ignores the settings in `options` without an error/);
