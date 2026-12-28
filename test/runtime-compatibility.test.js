@@ -86,11 +86,11 @@ test('the compatibility command hands the Pi it verified to the tests and return
   const passed = run({ NODE_OPTIONS: '--test-only', PI_TIDD_NO_PI_TYPEBOX: '1', ISSUE_152_RECEIVER_FIXTURE: '1' });
   assert.equal(passed.status, 0, passed.stderr + passed.stdout);
   assert.deepEqual(JSON.parse(fs.readFileSync(seen, 'utf8')), { pi, inherited: [] }, 'the tests receive the package root the preflight read, and no inherited switch');
-  // The preflight's npm sees what the tests' npm sees: a prefix that needs a dropped variable resolves for neither.
+  // The preflight's npm runs without the dropped variables, so a prefix that needs one does not resolve.
   const npmrc = path.join(root, 'npmrc');
   fs.writeFileSync(npmrc, 'prefix=${NODE_COMPAT_FIXTURE}\n');
   const unresolved = run({ npm_config_prefix: undefined, NPM_CONFIG_PREFIX: undefined, NPM_CONFIG_USERCONFIG: npmrc, NODE_COMPAT_FIXTURE: root });
-  assert.equal(unresolved.status, 1, 'the preflight does not read a Pi the tests cannot find');
+  assert.equal(unresolved.status, 1, 'the preflight does not read a Pi through a dropped variable');
   assert.match(unresolved.stderr, /tidd-compatibility: cannot read/);
   // A relative home names one directory for the preflight and another for the tests, which run in the repository.
   const relative = run({ HOME: '.', USERPROFILE: '.' }, root);
@@ -104,6 +104,11 @@ test('the compatibility command hands the Pi it verified to the tests and return
   }
   fs.writeFileSync(path.join(repo, files[1]), 'process.exit(1);');
   assert.equal(run().status, 1, 'a failing test process fails the command');
+  // `node --test` ignores a named file that is missing as long as another one exists.
+  fs.rmSync(path.join(repo, files[1]));
+  const incomplete = run();
+  assert.equal(incomplete.status, 1, 'a missing listed test file fails the command');
+  assert.ok(incomplete.stderr.includes(`missing test file: ${files[1]}`), incomplete.stderr);
 });
 
 test('the receiver takes TypeBox from the verified Pi, not from another Pi on PATH', (t) => {
@@ -208,11 +213,11 @@ test('Skill discovery uses the verified Pi and fails without it, and never asks 
     const child = spawnSync(process.execPath, ['--test', '--test-reporter=tap', `--test-name-pattern=^${name}$`, repoPath('test/package.test.js')], { encoding: 'utf8', env, timeout: 60000 });
     return { status: child.status, line: child.stdout.split('\n').find((line) => /^\s*(?:not )?ok /.test(line) && line.includes(name.split('#')[1]))?.trim(), output: child.stdout + child.stderr };
   };
-  const verified = run({ TIDD_COMPAT_PI_ROOT: pi });
+  const verified = run({ TIDD_COMPAT_PI_ROOT: pi, PATH: root }); // no npm on PATH: asking it would fail the run
   assert.equal(verified.status, 0, verified.output);
   assert.match(verified.line ?? '', /^ok \d+ - /, verified.output);
   assert.doesNotMatch(verified.line, /# SKIP/, 'the verified Pi is driven, not skipped');
-  const missing = run({ TIDD_COMPAT_PI_ROOT: path.join(root, 'missing') });
+  const missing = run({ TIDD_COMPAT_PI_ROOT: path.join(root, 'missing'), PATH: root });
   assert.equal(missing.status, 1, 'a verified Pi that cannot be read is a failure, not a skip');
   assert.match(missing.output, /the verified Pi is not installed/);
   const ordinary = run({});
