@@ -281,7 +281,8 @@ function buildGateLaunch(data) {
     const payload = `${parts.join('\n\n')}\n`;
     // CL-D94 (#202): a bound the package states, not the receiver's 30-minute default, which ended two rounds of PR #199;
     // no checkpoint request, since a gate is read-only and its result is all-or-nothing.
-    const request = { agent, task: '', context: 'fresh', async: true, outputMode: 'inline', acceptance: false, timeoutMs: 3600000 };
+    // pi-subagents 0.91.0 takes `outputMode` and `acceptance` only inside `options` (CL-D25, #351).
+    const request = { agent, task: '', context: 'fresh', async: true, timeoutMs: 3600000, options: { outputMode: 'inline', acceptance: false } };
     // CL-D82: an exact-autofix gate reads the tree the run works in, so the launch names it; review-only has no
     // workspace and its child inherits the operator checkout, which is the tree it reviews. The envelope already
     // states which mode this is, so the two are related here rather than left to the parent's memory: an autofix
@@ -314,10 +315,10 @@ const GATE_LAUNCH_INPUTS = Object.freeze(['expectation', 'expectationPath', 'vol
 // CL-D81 (Issue #152): the writer launch, composed here rather than by the parent. Two runs of PR #149 died on a
 // field the parent typed: `preflight`, which pi-subagents takes only beside a workflow script, and an
 // `acceptance.evidence` list of kinds it does not know (#150). The parent states the task; every other field is this.
-const WRITER_LAUNCH = Object.freeze({ agent: 'tidd-autofix-worker', context: 'fork', async: true, outputMode: 'inline',
+const WRITER_LAUNCH = Object.freeze({ agent: 'tidd-autofix-worker', context: 'fork', async: true,
   // CL-D80's settings, now emitted: no receiver-side grading of the batch this package's guards verify, a bound well
   // above a batch and below an unbounded run, and a checkpoint request that stops it between guarded steps.
-  acceptance: false, timeoutMs: 3600000, checkpointBeforeDeadlineMs: 600000 });
+  timeoutMs: 3600000, options: Object.freeze({ outputMode: 'inline', acceptance: false, checkpointBeforeDeadlineMs: 600000 }) });
 const WRITER_INPUTS = Object.freeze(['created', 'task']);
 function buildWriterLaunch(data) {
   const operation = 'build_writer_launch';
@@ -341,7 +342,7 @@ function buildWriterLaunch(data) {
     // the same predicate; the lexical test stays where a request field's spelling is what is judged.
     if (!path.isAbsolute(cwd)) fail('invalid_request', 'the workspace path must be absolute; a relative cwd resolves against the receiver, not the run');
     if (data.task.includes(String.fromCharCode(0)) || !data.task.isWellFormed()) fail('invalid_request', 'the task carries a NUL byte or a lone surrogate');
-    return createResult(operation, { request: { ...WRITER_LAUNCH, task: data.task, cwd } });
+    return createResult(operation, { request: { ...WRITER_LAUNCH, options: { ...WRITER_LAUNCH.options }, task: data.task, cwd } });
   } catch (error) {
     return createError(operation, error.code || 'build_failed', error.message, 'build', error.details);
   }
