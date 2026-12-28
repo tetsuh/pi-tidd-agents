@@ -17,7 +17,7 @@ const { createRequire } = require('node:module');
 const { pathToFileURL } = require('node:url');
 
 const helpers = require('../skills/closed-loop-pr/helpers');
-const { readText, readContract, repoPath, cliSchemas, receiverTypebox, RECEIVER_WRONG, toolPathChanges } = require('./helpers');
+const { readText, readContract, repoPath, cliSchemas, receiverTypebox, RECEIVER_WRONG, toolPathChanges, flatLaunch, receiverLaunchTool } = require('./helpers');
 
 const CLI = repoPath('skills/closed-loop-pr/helpers/cli.js');
 const OID = 'a'.repeat(40), SHA = '1'.repeat(64);
@@ -71,7 +71,7 @@ test('Issue #159 a gate launch built with the created workspace runs in it', () 
       assert.equal(built.ok, true, `${gate}: ${JSON.stringify(built.error)}`);
       assert.equal(built.data.request.cwd, CREATED.path, `${gate}: the gate child runs in the run's own workspace`);
       // The one field added, and nothing else: the launch is otherwise what CL-D68 fixed.
-      assert.deepEqual(Object.keys(built.data.request).sort(), ['acceptance', 'agent', 'async', 'context', 'cwd', 'outputMode', 'task', 'timeoutMs'], gate);
+      assert.deepEqual(Object.keys(built.data.request).sort(), ['agent', 'async', 'context', 'cwd', 'options', 'task', 'timeoutMs'], gate);
     });
   }
 });
@@ -82,7 +82,7 @@ test('Issue #159 a review-only gate launch carries no cwd, and an autofix one ma
     const built = helpers.buildGateLaunch(data);
     assert.equal(built.ok, true, JSON.stringify(built.error));
     assert.equal(Object.hasOwn(built.data.request, 'cwd'), false, 'no workspace, no cwd');
-    assert.deepEqual(Object.keys(built.data.request).sort(), ['acceptance', 'agent', 'async', 'context', 'outputMode', 'task', 'timeoutMs']);
+    assert.deepEqual(Object.keys(built.data.request).sort(), ['agent', 'async', 'context', 'options', 'task', 'timeoutMs']);
     // The envelope states the mode, so the builder relates the two rather than trusting the parent to remember:
     // a review-only launch may not carry a workspace at all (ADV159B-MODE-AND-WORKSPACE-UNRELATED).
     const withWorkspace = helpers.buildGateLaunch({ ...data, created: CREATED });
@@ -177,7 +177,7 @@ test('Issue #159 the parent cannot add a field to the built gate launch', () => 
     }
     // And the request it does build carries no key beyond the launch fields and the workspace.
     const built = helpers.buildGateLaunch({ ...data, created: CREATED });
-    assert.deepEqual(Object.keys(built.data.request).sort(), ['acceptance', 'agent', 'async', 'context', 'cwd', 'outputMode', 'task', 'timeoutMs']);
+    assert.deepEqual(Object.keys(built.data.request).sort(), ['agent', 'async', 'context', 'cwd', 'options', 'task', 'timeoutMs']);
   });
 });
 
@@ -223,7 +223,7 @@ test('Issue #159 the builder and the packaged CLI answer every CL-D82 path the s
         assert.equal(answer.ok, expected.ok, `${label} via the ${driver}: ${JSON.stringify(answer.error ?? answer.data?.request?.cwd)}`);
         if (expected.ok) {
           assert.equal(answer.data.request.cwd, expected.cwd, `${label} via the ${driver}: the cwd`);
-          const keys = ['acceptance', 'agent', 'async', 'context', 'outputMode', 'task', 'timeoutMs'];
+          const keys = ['agent', 'async', 'context', 'options', 'task', 'timeoutMs'];
           assert.deepEqual(Object.keys(answer.data.request).sort(), expected.cwd === undefined ? keys : [...keys, 'cwd'].sort(), `${label} via the ${driver}: the key set`);
         } else {
           assert.deepEqual([answer.error.code, answer.error.phase], [expected.code, phase], `${label} via the ${driver}: ${JSON.stringify(answer.error)}`);
@@ -240,7 +240,7 @@ test('Issue #159 the builder and the packaged CLI answer every CL-D82 path the s
 // launch because this package's predicates accepted two requests the receiver refused; the gate launch now carries a
 // field too, and the same check applies to it (ADV159-RECEIVER-CASE-MISSING). Only an absent package skips (CL-D25).
 const RECEIVER = path.join(os.homedir(), '.pi', 'agent', 'npm', 'node_modules', 'pi-subagents');
-const RECEIVER_MODULES = ['src/extension/schemas.js', 'src/extension/public-execution.js'];
+const RECEIVER_MODULES = ['src/extension/schemas.js', 'src/extension/public-execution.js', 'src/extension/subagent-options.js'];
 const receiverSkip = (() => {
   try { fs.lstatSync(RECEIVER); return false; } catch (error) { return error.code === 'ENOENT' ? 'pi-subagents is not installed in this environment' : false; }
 })();
@@ -248,55 +248,55 @@ const receiverSkip = (() => {
 test('Issue #159 the receiver accepts the cwd the gate launch now carries', { skip: receiverSkip }, async () => {
   const installed = (() => { try { return JSON.parse(fs.readFileSync(path.join(RECEIVER, 'package.json'), 'utf8')).version; } catch { return undefined; } })();
   for (const module of RECEIVER_MODULES) {
-    assert.equal(fs.existsSync(path.join(RECEIVER, module)), true, `pi-subagents ${installed ?? 'with no readable package.json'} carries no ${module}; the contracted minimum is 0.70.0 (CL-D25)`);
+    assert.equal(fs.existsSync(path.join(RECEIVER, module)), true, `pi-subagents ${installed ?? 'with no readable package.json'} carries no ${module}; the contracted minimum is 0.77.0 (CL-D25)`);
   }
   const load = (relative) => import(pathToFileURL(path.join(RECEIVER, relative)).href);
   // pi-subagents 0.72+ takes typebox from pi, not its own manifest (#197).
   const typeboxSource = receiverTypebox(RECEIVER);
-  assert.ok(typeboxSource.from, `pi-subagents ${installed ?? 'with no readable package.json'} ${typeboxSource.problem}; the contracted minimum is 0.70.0 (CL-D25)`);
+  assert.ok(typeboxSource.from, `pi-subagents ${installed ?? 'with no readable package.json'} ${typeboxSource.problem}; the contracted minimum is 0.77.0 (CL-D25)`);
   const [schemas, execution] = [await load(RECEIVER_MODULES[0]), await load(RECEIVER_MODULES[1])];
   const typebox = await import(pathToFileURL(createRequire(path.join(typeboxSource.root, 'package.json')).resolve('typebox/value')).href);
-  assert.ok(schemas.SubagentParams && execution.normalizePublicSubagentExecution && typebox.Value, 'the receiver exports the surfaces this case drives');
-  // pi-subagents 0.77.0 split the tool schema (#287): the flat schema declares and types every field, and a tool call
-  // passes through `flattenSubagentToolOptions` first. Before 0.77.0 `SubagentParams` was both.
-  const flat = schemas.SubagentFlatParams ?? schemas.SubagentParams;
-  let flatten = (params) => params;
-  if (schemas.SubagentFlatParams) {
-    try { flatten = (await load('src/extension/subagent-options.js')).flattenSubagentToolOptions; } catch (error) { assert.fail(`pi-subagents ${installed ?? 'with no readable package.json'} cannot load src/extension/subagent-options.js: ${error.message}; the contracted minimum is 0.70.0 (CL-D25)`); }
-  }
+  assert.ok(schemas.SubagentFlatParams && execution.normalizePublicSubagentExecution && typebox.Value, 'the receiver exports the surfaces this case drives');
+  // The flat schema declares and types every field (#287). The tool a call meets first has its own schema and moves the
+  // fields inside `options` to the top level (#351).
+  const flat = schemas.SubagentFlatParams;
+  let launchTool;
+  try { launchTool = await receiverLaunchTool(RECEIVER, load); } catch (error) { assert.fail(`pi-subagents ${installed ?? 'with no readable package.json'} cannot load its subagent tool: ${error.message}; the contracted minimum is 0.77.0 (CL-D25)`); }
+  assert.ok(launchTool.schema, 'the receiver has a subagent tool with a schema');
 
-  await new Promise((resolve) => { withExpectationFile('adversarial', (data) => {
-    const built = helpers.buildGateLaunch({ ...data, created: CREATED });
-    assert.equal(built.ok, true, JSON.stringify(built.error));
-    const request = built.data.request;
-    // `cwd` is a declared parameter of the receiver, and the schema accepts the built request with it.
-    assert.ok(Object.hasOwn(flat.properties ?? {}, 'cwd'), 'the receiver declares cwd');
-    assert.equal(typebox.Value.Check(flat, request), true, JSON.stringify([...typebox.Value.Errors(flat, request)].map((error) => error.message)));
-    assert.equal(typebox.Value.Check(schemas.SubagentParams, request), true, 'the tool schema accepts the built gate launch');
-    const tool = toolPathChanges(flatten, request);
-    assert.equal(tool.unchanged, true, 'the tool path passes it on unchanged, in place or as a copy (#287)');
-    // Every field the gate launch emits is declared and typed, and the receiver keeps each as built (#287).
-    for (const key of Object.keys(request)) {
-      assert.ok(Object.hasOwn(flat.properties ?? {}, key), `the receiver declares ${key}`);
-      assert.ok(Object.hasOwn(RECEIVER_WRONG, key), `${key} has a wrong value to try`);
-      assert.equal(typebox.Value.Check(flat, { ...request, [key]: RECEIVER_WRONG[key] }), false, `the receiver types ${key}`);
-    }
-    const normalized = execution.normalizePublicSubagentExecution(tool.passed);
-    assert.notEqual(normalized.ok, false, `the receiver refused the built gate launch: ${normalized.error}`);
-    assert.equal(normalized.params.cwd, CREATED.path, 'and keeps the workspace the builder named');
-    // CL-D94 (#202): the receiver declares and keeps the gate bound the builder emits.
-    assert.ok(Object.hasOwn(flat.properties ?? {}, 'timeoutMs'), 'the receiver declares timeoutMs');
-    assert.equal(normalized.params.timeoutMs, 3600000, 'and keeps the gate bound');
-    assert.deepEqual(normalized.params, { ...request, output: true }, 'the receiver keeps every field as built, adding only its output default');
-    assert.equal(typebox.Value.Check(flat, { ...request, timeoutMs: '3600000' }), false, 'the receiver types timeoutMs');
-    // The schema is run, not read: the flat schema declares no `additionalProperties: false`, so the assertion above
-    // discriminates only against a value the schema types. A `cwd` of the wrong type is such a value, and the
-    // receiver refuses it — which is why the builder must never emit one (ADV159B-SCHEMA-ASSERTION-WEAK).
-    assert.equal(typebox.Value.Check(flat, { ...request, cwd: 42 }), false, 'the receiver types cwd');
-    const refused = helpers.buildGateLaunch({ ...data, created: { ...CREATED, path: 42 } });
-    assert.deepEqual([refused.ok, refused.error?.code, refused.error?.phase], [false, 'input_shape_mismatch', 'build'], JSON.stringify(refused));
-    resolve();
-  }); });
+  // Built while the expectation file exists, and checked after it: the tool path is asynchronous (#351).
+  let built, refused;
+  withExpectationFile('adversarial', (data) => {
+    built = helpers.buildGateLaunch({ ...data, created: CREATED });
+    refused = helpers.buildGateLaunch({ ...data, created: { ...CREATED, path: 42 } });
+  });
+  assert.equal(built.ok, true, JSON.stringify(built.error));
+  const launch = built.data.request, request = flatLaunch(launch);
+  // `cwd` is a declared parameter of the receiver, and the schema accepts the built request with it.
+  assert.ok(Object.hasOwn(flat.properties ?? {}, 'cwd'), 'the receiver declares cwd');
+  assert.equal(typebox.Value.Check(flat, request), true, JSON.stringify([...typebox.Value.Errors(flat, request)].map((error) => error.message)));
+  assert.equal(typebox.Value.Check(launchTool.schema, launch), true, 'the tool schema accepts the built gate launch');
+  const tool = await toolPathChanges(launchTool.lower, launch);
+  assert.equal(tool.unchanged, true, 'the tool path passes every built value on unchanged, in place or as a copy (#287)');
+  // Every field the gate launch emits is declared and typed, and the receiver keeps each as built (#287).
+  for (const key of Object.keys(request)) {
+    assert.ok(Object.hasOwn(flat.properties ?? {}, key), `the receiver declares ${key}`);
+    assert.ok(Object.hasOwn(RECEIVER_WRONG, key), `${key} has a wrong value to try`);
+    assert.equal(typebox.Value.Check(flat, { ...request, [key]: RECEIVER_WRONG[key] }), false, `the receiver types ${key}`);
+  }
+  const normalized = execution.normalizePublicSubagentExecution(tool.passed);
+  assert.notEqual(normalized.ok, false, `the receiver refused the built gate launch: ${normalized.error}`);
+  assert.equal(normalized.params.cwd, CREATED.path, 'and keeps the workspace the builder named');
+  // CL-D94 (#202): the receiver declares and keeps the gate bound the builder emits.
+  assert.ok(Object.hasOwn(flat.properties ?? {}, 'timeoutMs'), 'the receiver declares timeoutMs');
+  assert.equal(normalized.params.timeoutMs, 3600000, 'and keeps the gate bound');
+  assert.deepEqual(normalized.params, { ...request, output: true }, 'the receiver keeps every field as built, adding only its output default');
+  assert.equal(typebox.Value.Check(flat, { ...request, timeoutMs: '3600000' }), false, 'the receiver types timeoutMs');
+  // The schema is run, not read: the flat schema declares no `additionalProperties: false`, so the assertion above
+  // discriminates only against a value the schema types. A `cwd` of the wrong type is such a value, and the
+  // receiver refuses it — which is why the builder must never emit one (ADV159B-SCHEMA-ASSERTION-WEAK).
+  assert.equal(typebox.Value.Check(flat, { ...request, cwd: 42 }), false, 'the receiver types cwd');
+  assert.deepEqual([refused.ok, refused.error?.code, refused.error?.phase], [false, 'input_shape_mismatch', 'build'], JSON.stringify(refused));
 });
 
 test('Issue #159 the procedure states where each mode runs its gates', () => {

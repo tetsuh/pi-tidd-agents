@@ -256,7 +256,7 @@ test('CI installs pinned runtimes before the mandatory compatibility command', (
   const job = workflow.split('\n  compatibility:\n')[1]?.split(/\n  [\w-]+:\n/)[0];
   assert.ok(job, 'a separate compatibility job exists');
   assert.match(job, /node-version: \[22, 24\]/);
-  assert.match(job, /subagents-version: \['0\.70\.0', '0\.78\.0', '0\.90\.0'\]/);
+  assert.match(job, /subagents-version: \['0\.77\.0', '0\.90\.0', '0\.91\.0'\]/);
   assert.match(job, /TIDD_EXPECT_PI_VERSION: '1\.6\.1'/);
   assert.ok(job.includes('TIDD_EXPECT_SUBAGENTS_VERSION: ${{ matrix.subagents-version }}'));
   const host = job.indexOf('npm install --global'), receiver = job.indexOf('npm install --prefix'), run = job.indexOf('npm run test:compat');
@@ -270,7 +270,7 @@ test('CI installs pinned runtimes before the mandatory compatibility command', (
 test('the README separates installed-runtime compatibility from live model execution', () => {
   const section = sectionOf(readText('README.md'), '### Runtime compatibility checks');
   assert.ok(section, 'the compatibility section exists');
-  for (const text of ['0.70.0', '0.78.0', '0.90.0', '1.6.1', 'npm run test:compat', 'TIDD_EXPECT_PI_VERSION', 'TIDD_EXPECT_SUBAGENTS_VERSION', 'not live-model end-to-end tests', 'validated on Linux', '~/.pi/agent/npm/node_modules/pi-subagents', 'PI_CODING_AGENT_DIR']) {
+  for (const text of ['0.77.0, 0.90.0, and 0.91.0', '1.6.1', 'npm run test:compat', 'TIDD_EXPECT_PI_VERSION', 'TIDD_EXPECT_SUBAGENTS_VERSION', 'not live-model end-to-end tests', 'validated on Linux', '~/.pi/agent/npm/node_modules/pi-subagents', 'PI_CODING_AGENT_DIR']) {
     assert.ok(section.includes(text), `compatibility documentation names ${text}`);
   }
 });

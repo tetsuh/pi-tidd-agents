@@ -24,7 +24,7 @@ test('Issue #197 the receiver typebox resolves from the installed pi package whe
   const source = helpers.receiverTypebox(receiver);
   assert.match(source.from, /^(?:receiver|pi)$/, `the source is named: ${JSON.stringify(source)}`);
   const schemas = await import(pathToFileURL(path.join(receiver, 'src/extension/schemas.js')).href);
-  assert.equal(typeof schemas.SubagentParams, 'object', 'the receiver schema module loads');
+  assert.equal(typeof schemas.SubagentFlatParams, 'object', 'the receiver schema module loads');
 });
 
 test('Issue #197 with no pi package the loader names the state instead of guessing', (t) => {
@@ -139,7 +139,7 @@ test('Issue #197 the #159 receiver case names the state and the minimum when no 
   const child = spawnSync(process.execPath, ['--test', '--test-reporter=tap', path.join(__dirname, 'issue-159-gate-launch-cwd.test.js')], { encoding: 'utf8', env, timeout: 300000 });
   assert.notEqual(child.status, 0, 'the receiver case fails');
   assert.match(child.stdout, /cannot resolve its own typebox/);
-  assert.match(child.stdout, /the contracted minimum is 0\.70\.0 \(CL-D25\)/);
+  assert.match(child.stdout, /the contracted minimum is 0\.77\.0 \(CL-D25\)/);
 });
 
 // CONV-198-NPM-PREFIX-NOT-DISCOVERED: the global root is npm's own answer (`npm prefix -g`), which reads npm's

@@ -451,9 +451,34 @@ const RECEIVER_WRONG = Object.freeze({ agent: 42, task: 42, cwd: 42, context: 'b
 // What a receiver's tool path does to a built launch (#287): it runs on a copy, and what it returns and the copy
 // afterwards are both compared with a snapshot taken before, so a change made in place is seen as well as one made on a
 // new object (ADV-288-TOOL-PATH-SELF-COMPARISON).
-function toolPathChanges(flatten, request) {
-  const before = structuredClone(request), input = structuredClone(request), passed = flatten(input);
-  return { passed, unchanged: require('node:util').isDeepStrictEqual(passed, before) && require('node:util').isDeepStrictEqual(input, before) };
+// The builders put some fields inside `options` (#351), and the receiver moves them to the top level: `flatLaunch` is
+// the request that must come out, so a value lost or changed on the way is seen.
+const flatLaunch = ({ options, ...fields }) => ({ ...fields, ...options });
+async function toolPathChanges(lower, request) {
+  const { isDeepStrictEqual } = require('node:util');
+  const before = structuredClone(request), input = structuredClone(request), passed = await lower(input);
+  return { passed, unchanged: isDeepStrictEqual(passed, flatLaunch(before)) && isDeepStrictEqual(input, before) };
+}
+
+// The `subagent` tool of an installed pi-subagents (#351): the parameter schema a call is checked against, and `lower`,
+// which returns the request its executor receives or throws the refusal. From 0.91.0 the receiver's own registration
+// is run against a stand-in for Pi, with an executor that keeps the request instead of starting an agent.
+async function receiverLaunchTool(receiver, load) {
+  const { flattenSubagentToolOptions: flatten } = await load('src/extension/subagent-options.js');
+  if (!fs.existsSync(path.join(receiver, 'src/extension/core-tools.js'))) {
+    return { schema: (await load('src/extension/schemas.js')).SubagentParams, lower: async (request) => flatten(request) };
+  }
+  const { coreFronts } = await load('src/extension/core-tools.js'), { registerFronts } = await load('src/extension/typed-tools.js');
+  const tools = new Map(), done = { content: [{ type: 'text', text: '' }], details: {} };
+  let received;
+  registerFronts({ on() {}, registerTool: (tool) => tools.set(tool.name, tool) }, coreFronts({}), { flatten, run: async (id, request) => { received = request; return done; } });
+  const tool = tools.get('subagent');
+  return { schema: tool?.parameters, lower: async (request) => {
+    received = undefined;
+    const result = await tool.execute('launch', tool.prepareArguments ? tool.prepareArguments(request) : request, undefined, undefined, {});
+    if (received === undefined) throw new Error(result.content.map((part) => part.text).join(' '));
+    return received;
+  } };
 }
 
 function receiverTypebox(receiver, options = {}) {
@@ -482,7 +507,7 @@ function receiverTypebox(receiver, options = {}) {
         // (ADV-198-SYMLINK-RECEIVER-TYPEBOX). A retry that fails too rethrows the receiver's own error.
         const inside = [...new Set([receiver, canonical])].map((dir) => pathToFileURL(dir + path.sep).href), parentURL = pathToFileURL(path.join(pi, 'package.json')).href;
         registerHooks({ resolve(specifier, context, next) {
-          const wanted = (specifier === 'typebox' || specifier.startsWith('typebox/')) && inside.some((prefix) => String(context.parentURL || '').startsWith(prefix));
+          const wanted = /^(?:typebox|@earendil-works\/pi-[a-z-]+)(?:\/|$)/.test(specifier) && inside.some((prefix) => String(context.parentURL || '').startsWith(prefix));
           if (wanted && piOnly) return next(specifier, { ...context, parentURL });
           try { return next(specifier, context); } catch (error) {
             if (!wanted) throw error;
@@ -509,4 +534,4 @@ function issueBound(record, issueSpec = ISSUE_SPEC) {
 }
 
 module.exports = {
-  ISSUE_SPEC, issueCorrelationOf, issueBound, copyTrackedCheckout, repoRoot, repoPath, readText, readContract, contractIndex, contractFiles, assertUniqueJsonKeys, manifestSources, readManifest, readJson, exists, parseFrontmatter, lineCount, AUTHORITY_FILES, sectionOf, cliSchemas, spawnCalls, gitArgLists, spawnReferenceProblems, primeSpawnFacts, SPAWN_PRIMITIVES, receiverTypebox, RECEIVER_WRONG, toolPathChanges };
+  ISSUE_SPEC, issueCorrelationOf, issueBound, copyTrackedCheckout, repoRoot, repoPath, readText, readContract, contractIndex, contractFiles, assertUniqueJsonKeys, manifestSources, readManifest, readJson, exists, parseFrontmatter, lineCount, AUTHORITY_FILES, sectionOf, cliSchemas, spawnCalls, gitArgLists, spawnReferenceProblems, primeSpawnFacts, SPAWN_PRIMITIVES, receiverTypebox, RECEIVER_WRONG, toolPathChanges, flatLaunch, receiverLaunchTool };

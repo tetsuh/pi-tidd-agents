@@ -52,11 +52,11 @@ test('Issue #320 AC3 installation names this repository and explains what a tag 
 
 test('Issue #320 AC4 requirements keep the minimum and state the versions the suite ran against', () => {
   const requirements = sectionOf(README(), '## Requirements');
-  assert.ok(requirements.includes('**0.70.0 or newer**'));
+  assert.ok(requirements.includes('**0.77.0 or newer**'));
   assert.ok(requirements.includes('do not assume support for older versions'));
   const compatibility = sectionOf(requirements, '### Runtime compatibility checks');
   assert.ok(compatibility);
-  assert.ok(compatibility.includes('Earlier full-suite runs covered pi-subagents 0.70.0 and 0.78.0.'));
+  assert.ok(compatibility.includes('An earlier full-suite run covered pi-subagents 0.78.0.'));
   assert.ok(compatibility.includes('Node.js 24.18.0, Pi 1.6.1, and pi-subagents 0.90.0'));
 });
 
