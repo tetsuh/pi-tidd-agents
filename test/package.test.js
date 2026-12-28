@@ -40,11 +40,15 @@ const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const markdownLiteral = (value) => new RegExp('`' + escapeRegExp(value) + '`', 'g');
 
 function locateInstalledPiSkillsApi() {
+  // `npm run test:compat` names the Pi it verified (CL-D21): that one or a failure, never npm's answer asked again.
+  const verified = process.env.TIDD_COMPAT_PI_ROOT;
   const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const globalRoot = execFileSync(npmCommand, ['root', '-g'], { encoding: 'utf8' }).trim();
-  const packageRoot = path.join(globalRoot, '@earendil-works', 'pi-coding-agent');
+  const packageRoot = verified || path.join(execFileSync(npmCommand, ['root', '-g'], { encoding: 'utf8' }).trim(), '@earendil-works', 'pi-coding-agent');
   const packageJsonPath = path.join(packageRoot, 'package.json');
-  if (!fs.existsSync(packageJsonPath)) return null;
+  if (!fs.existsSync(packageJsonPath)) {
+    if (verified) throw new Error(`the verified Pi is not installed: ${packageJsonPath}`);
+    return null;
+  }
   const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
   const apiPath = path.join(packageRoot, 'dist', 'core', 'skills.js');
   if (!fs.existsSync(apiPath)) throw new Error(`installed Pi package is missing its skills API: ${apiPath}`);
