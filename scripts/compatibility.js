@@ -51,8 +51,10 @@ function main() {
   try {
     // Match the discovery paths the receiver and package tests use, not a guessed
     // global prefix or a package resolved from this repository's node_modules. npm is asked
-    // from the directory, and with the environment, the tests run in, so both get the same answer.
+    // once, here; the tests take the Pi it names from TIDD_COMPAT_PI_ROOT.
     const repository = path.resolve(__dirname, '..');
+    // `node --test` ignores a named file that is missing as long as another one exists.
+    for (const file of TEST_FILES) if (!fs.existsSync(path.join(repository, file))) throw new Error(`missing test file: ${file}`);
     const home = os.homedir();
     if (!path.isAbsolute(home)) throw new Error('the home directory is not an absolute path');
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
